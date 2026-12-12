@@ -3,7 +3,7 @@
 #
 #   [[Pass]]
 #   input = "llvmpasses/*.ll"   # glob over input names (default: every input)
-#   julia = ["1.10", "1.11"]    # dialects it applies to (default: all); a Julia newer
+#   julia = ["1.14"]            # dialects it applies to (default: all); a Julia newer
 #                               # than the known versions has the newest one's
 #   prefix = "raw"              # the prefix pipeline it applies to (default: all)
 #   side = "cpp"                # whose output it rewrites: "cpp", "port" or "both"
@@ -26,37 +26,6 @@
 # `canonicalize = "..."` names a rewrite in run.jl's CANONICALIZATIONS (e.g. "frame
 # slots", which names GC frame slots by their first use and hides their indices).
 
-[[AllocOpt]]
-input = "llvmpasses/late-lower-gc-addrspaces.ll"
-julia = ["1.10", "1.11"]
-side = "cpp"
-accept = '^! invalid IR: LLVM error: Invalid bitcast \| %\d+ = bitcast ptr addrspace\(5\) %\d+ to ptr \|'
-reason = "for an alloca in a non-zero address space, the C++ of 1.10 and 1.11 casts it to address space 0 with a bitcast (invalid IR); the port uses the alloca as is"
-decision = "docs/src/index.md: AllocOpt cross-target layout"
-
-# The port uses Julia 1.13's escape analysis on every version: fields that don't overlap
-# are not merged (JuliaLang/julia#62166); allocations with references can be split or
-# removed (#61131); cmpxchg/atomicrmw moved onto the slots of a split allocation are made
-# non-atomic (#61131); a field touched only by an atomicrmw/cmpxchg gets a stack slot
-# (#62752; 1.12's C++ crashes without it); storing the allocation's address with an
-# atomic is an escape. So on 1.10 to 1.12 the port removes or splits allocations that the
-# C++ keeps.
-[[AllocOpt]]
-input = "corpus/alloc_refpair*"
-julia = ["1.10", "1.11", "1.12"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@julia\.gc_alloc_obj\('
-reason = "the C++ of 1.10 to 1.12 keeps an allocation with references and atomic accesses, which the port (1.13's escape analysis) removes or splits"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[[AllocOpt]]
-input = "corpus/preserve_ref*"
-julia = ["1.10", "1.11", "1.12"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@julia\.gc_alloc_obj\('
-reason = "as for alloc_refpair: an allocation initialized with an atomic store"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
 # The port clears the stack copy of an allocation with references that it moves whole,
 # unless the allocation is uninitialized; the C++ pass leaves it uninitialized (fix in
 # JuliaLang/julia#65612).
@@ -67,109 +36,6 @@ lines = '^  call void @llvm\.memset\.p0\.i64\(ptr align 16 %\d+, i8 0, i64 8000,
 reason = "the port clears the 8000-byte array of references that replaces the allocation; the C++ pass leaves it uninitialized, which makes reading a field that `new` left undefined undefined behavior since Julia 1.13.4 (fix in JuliaLang/julia#65612)"
 decision = "docs/src/index.md: AllocOpt bugs no Julia version has fixed"
 
-# The stack memory of allocations that AllocOpt moves to the stack is laid out and zeroed
-# as from Julia 1.12 on, which changes the allocas, and adds memsets, wherever an
-# allocation is moved; only the pass tests' inputs have such allocations.
-[[AllocOpt]]
-input = "llvmpasses/alloc-opt-*"
-julia = ["1.10", "1.11"]
-side = "port"
-accept = '^  %\d+ = alloca (?:i(?:8|16|32|64)|\[\d+ x i64\]), align (?:16|32)(?:, addrspace\(\d+\))?$'
-reason = "stack memory that replaces an allocation is in alignment-sized chunks, aligned like the allocation but at least to 16 bytes, and zeroed with a memset unless the allocation is uninitialized, as from Julia 1.12 on; the C++ of 1.10 uses a legal integer or a byte array aligned to the next power of two and doesn't initialize it, that of 1.11 stores zero or a frozen undefined value"
-decision = "docs/src/index.md: Differences with Julia's C++ passes (JuliaLang/julia#60699, #52169, #55879)"
-
-[[AllocOpt]]
-input = "llvmpasses/julia-licm-fail.ll"
-julia = ["1.10", "1.11"]
-side = "port"
-accept = '^  %\d+ = alloca (?:i(?:8|16|32|64)|\[\d+ x i64\]), align (?:16|32)(?:, addrspace\(\d+\))?$'
-reason = "stack memory that replaces an allocation is in alignment-sized chunks, aligned like the allocation but at least to 16 bytes, and zeroed with a memset unless the allocation is uninitialized, as from Julia 1.12 on; the C++ of 1.10 uses a legal integer or a byte array aligned to the next power of two and doesn't initialize it, that of 1.11 stores zero or a frozen undefined value"
-decision = "docs/src/index.md: Differences with Julia's C++ passes (JuliaLang/julia#60699, #52169, #55879)"
-
-[[AllocOpt]]
-input = "llvmpasses/late-lower-gc.ll"
-julia = ["1.10", "1.11"]
-side = "port"
-accept = '^  %\d+ = alloca (?:i(?:8|16|32|64)|\[\d+ x i64\]), align (?:16|32)(?:, addrspace\(\d+\))?$'
-reason = "stack memory that replaces an allocation is in alignment-sized chunks, aligned like the allocation but at least to 16 bytes, and zeroed with a memset unless the allocation is uninitialized, as from Julia 1.12 on; the C++ of 1.10 uses a legal integer or a byte array aligned to the next power of two and doesn't initialize it, that of 1.11 stores zero or a frozen undefined value"
-decision = "docs/src/index.md: Differences with Julia's C++ passes (JuliaLang/julia#60699, #52169, #55879)"
-
-[[AllocOpt]]
-input = "llvmpasses/alloc-opt-*"
-julia = ["1.10", "1.11"]
-side = "both"
-lines = '^declare void @llvm\.memset\.p\d+\.i64\('
-reason = "as above: in the pipelines, which remove the stack memory, the declaration of the memset that zeroed it remains, in another place of the module"
-decision = "docs/src/index.md: Differences with Julia's C++ passes (JuliaLang/julia#60699, #52169, #55879)"
-
-[[AllocOpt]]
-input = "llvmpasses/julia-licm-fail.ll"
-julia = ["1.10", "1.11"]
-side = "both"
-lines = '^declare void @llvm\.memset\.p\d+\.i64\('
-reason = "as above: in the pipelines, which remove the stack memory, the declaration of the memset that zeroed it remains, in another place of the module"
-decision = "docs/src/index.md: Differences with Julia's C++ passes (JuliaLang/julia#60699, #52169, #55879)"
-
-[[AllocOpt]]
-input = "llvmpasses/late-lower-gc.ll"
-julia = ["1.10", "1.11"]
-side = "both"
-lines = '^declare void @llvm\.memset\.p\d+\.i64\('
-reason = "as above: in the pipelines, which remove the stack memory, the declaration of the memset that zeroed it remains, in another place of the module"
-decision = "docs/src/index.md: Differences with Julia's C++ passes (JuliaLang/julia#60699, #52169, #55879)"
-
-[[AllocOpt]]
-input = "llvmpasses/gc-writebarrier-volatile.ll"
-julia = ["1.12", "1.13"]
-side = "port"
-lines = '^  call void @julia\.write_barrier\(ptr addrspace\(10\) %\d+, ptr addrspace\(10\) null\)$'
-reason = "a write barrier whose child is a removed allocation keeps its other operands, as on Julia 1.14 (the C++ of earlier versions erases the barrier)"
-decision = "docs/src/index.md: AllocOpt write barriers"
-
-# LowerSIMDLoop marks the multiplication feeding an addition of a reduction `contract`, as
-# from Julia 1.12 on; for 1.10 and 1.11, CombineMulAdd marks it at levels 2 and 3 of the
-# pipeline, so both sides drop the flag there.
-[[LowerSIMDLoop]]
-julia = ["1.10", "1.11"]
-side = "both"
-lines = '^(  %\d+ = fmul (?:reassoc |nnan |ninf |nsz |arcp )*)contract (.*)$'
-replace = '\1\2'
-reason = "the fmul feeding an addition of a reduction is marked contract by LowerSIMDLoop, as from Julia 1.12 on (JuliaLang/julia#55802); the C++ of 1.10 and 1.11 leaves it to CombineMulAdd, which only runs at levels 2 and 3 of the pipeline"
-decision = "docs/src/index.md: CombineMulAdd and LowerSIMDLoop"
-
-[[LowerSIMDLoop]]
-julia = ["1.10", "1.11"]
-side = "port"
-lines = '^! remark (?:passed lower_simd_loop Marked for FMA in .*: marked for fma fmul|missed lower_simd_loop Multiuse FMul in .*: fmul had multiple uses fmul)$'
-reason = "as above, with the remarks of the marking"
-decision = "docs/src/index.md: CombineMulAdd and LowerSIMDLoop"
-
-[[GCInvariantVerifier]]
-input = "inputs/gc-ptrtoint.ll"
-julia = ["1.10", "1.11", "1.12", "1.13"]
-side = "cpp"
-lines = '^! rejected \| Illegal inttoptr \| (%\w+ = ptrtoint ptr addrspace\(1[0-3]\) .*)$'
-replace = '! rejected | Illegal ptrtoint | \1'
-reason = "a ptrtoint of a tracked pointer is reported as \"Illegal ptrtoint\", as on Julia 1.14 (earlier versions say \"Illegal inttoptr\")"
-decision = "docs/src/index.md: GCInvariantVerifier diagnostics"
-
-[["GCInvariantVerifier<strong>"]]
-input = "llvmpasses/gcroots.ll"
-julia = ["1.10", "1.11"]
-side = "port"
-accept = '^! rejected \| GC tracked values may not appear in GEP expressions\. You may have to decay the value first \| %v1 = getelementptr ptr addrspace\(10\), ptr addrspace\(10\) %obj1, <2 x i32> zeroinitializer$'
-reason = "vectors of pointers are checked like pointers, as from Julia 1.12 on: the strong check rejects a vector GEP of tracked pointers, which the C++ of 1.10 and 1.11 doesn't look at"
-decision = "docs/src/index.md: GCInvariantVerifier (JuliaLang/julia#54113)"
-
-[["GCInvariantVerifier<strong>"]]
-input = "inputs/gc-ptrtoint.ll"
-julia = ["1.10", "1.11", "1.12", "1.13"]
-side = "cpp"
-lines = '^! rejected \| Illegal inttoptr \| (%\w+ = ptrtoint ptr addrspace\(1[0-3]\) .*)$'
-replace = '! rejected | Illegal ptrtoint | \1'
-reason = "as for GCInvariantVerifier"
-decision = "docs/src/index.md: GCInvariantVerifier diagnostics"
-
 [[LateLowerGCFrame]]
 input = "llvmpasses/alloc-opt-gcframe.ll"
 side = "port"
@@ -179,15 +45,7 @@ reason = "operand bundles that are not Julia's are kept (the C++ removes every b
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [[LateLowerGCFrame]]
-julia = ["1.12", "1.13"]
-side = "cpp"
-lines = '^(  (%\d+ = load atomic i8, ptr %\d+ monotonic|store atomic i8 (%\d+|\d+), ptr %\d+ release)), align 8\b'
-replace = '\1, align 1'
-reason = "the GC state byte is accessed with an alignment it has (the C++ of 1.12 and 1.13 claims that of a pointer)"
-decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
-
-[[LateLowerGCFrame]]
-julia = ["1.10", "1.11", "1.12", "1.13", "1.14"]
+julia = ["1.14"]
 side = "both"
 lines = '^(.*@(?:ijl_gc_(?:pool|small|big)_alloc\w*|ijl_gc_alloc_typed\w*|julia\.gc_alloc_bytes)\(.*\)) #\{ allocsize\(\d\) \}(.*)$'
 replace = '\1\2'
@@ -195,7 +53,7 @@ reason = "the pool and big-object allocators have no `allocsize`, as from Julia 
 decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#65204)"
 
 [[LateLowerGCFrame]]
-julia = ["1.10", "1.11", "1.12", "1.13", "1.14"]
+julia = ["1.14"]
 side = "both"
 lines = '^(.*@(?:ijl_gc_(?:pool|small|big)_alloc\w*|ijl_gc_alloc_typed\w*|julia\.gc_alloc_bytes)\(.*\) #\{.*) allocsize\(\d\)(.*)$'
 replace = '\1\2'
@@ -203,27 +61,12 @@ reason = "as above, where the declaration has other attributes"
 decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#65204)"
 
 [[LateLowerGCFrame]]
-julia = ["1.10", "1.11", "1.12", "1.13", "1.14"]
+julia = ["1.14"]
 side = "both"
 lines = '^(  %\d+ = call noalias nonnull (?:align \d+ )?)dereferenceable\(\d+\) (ptr(?: addrspace\(10\))? @(?:ijl_gc_(?:pool|small|big)_alloc\w*|julia\.gc_alloc_bytes)\(.*)$'
 replace = '\1\2'
 reason = "as above: in the pipelines, InstCombine derives from the C++'s `allocsize` that a pool allocation is dereferenceable for the size of the pool's objects, which includes the header, and a `julia.gc_alloc_bytes` that is left in the IR (as in late-lower-gc-alloc-zeroing.ll) for its size"
 decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#65204)"
-
-[[LateLowerGCFrame]]
-julia = ["1.12"]
-side = "port"
-lines = '^(  %\d+ = load )atomic (ptr, ptr %\d+) monotonic(, align \d+, .*!invariant\.load !\d+)$'
-replace = '\1\2\3'
-reason = "at GC state transitions, the address of the safepoint page is loaded atomically, as from Julia 1.13 on; the plain load of 1.12 races with the threads that change it; the pipelines inherit this"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#58828)"
-
-[[LateLowerGCFrame]]
-julia = ["1.11", "1.12"]
-side = "both"
-canonicalize = "frame slot addresses"
-reason = "the frame slot addresses of rooted allocas are computed in each block that uses them, and those of tracked stores right before the store, as from Julia 1.14, 1.13.5 and 1.10.14 on; the C++ of 1.11.9 and 1.12.7 computes them once, after the frame is created. The slots of values that died are reset in the order of the slots, at the safepoint's debug location (1.12 resets them in another order, without one)"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#64681)"
 
 [[LateLowerGCFrame]]
 side = "both"
@@ -239,7 +82,6 @@ reason = "overaligned_gc_padding has two four-pointer buffers with identical ali
 decision = "https://github.com/JuliaLLVM/JuliaIR.jl/issues/48"
 
 [[LateGCCleanup]]
-julia = ["1.12", "1.13", "1.14", "1.15"]
 side = "cpp"
 lines = '^declare noalias nonnull ptr addrspace\(10\) @ijl_gc_small_alloc\(ptr, i32, i32, i64\) #\{ nounwind willreturn allockind\("alloc"\) (allocsize\(2\) )?memory\(argmem: read, inaccessiblemem: readwrite\) \}$'
 reason = "no declaration of ijl_gc_small_alloc (the C++ of 1.12 and later declares it in every module; without allocsize from 1.14.0-beta2 on)"
@@ -255,7 +97,6 @@ decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [[LateGCCleanup]]
 input = "corpus/gc_safe_call*"
-julia = ["1.12", "1.13", "1.14", "1.15"]
 side = "port"
 lines = '^! error: UnsupportedInputError: function \S+ contains constructs that LateGCCleanup does not support( \| gc-transition operand bundle: GC state transitions need Julia.s runtime( \(at [^()|]*\))? \| [^|]+)+$'
 replace = '! ok'
@@ -264,7 +105,6 @@ decision = "docs/src/late_lower_gc_frame.md: Input contract"
 
 [[LateGCCleanup]]
 input = "llvmpasses/late-lower-gc-fresh-barrier.ll"
-julia = ["1.14", "1.15"]
 side = "port"
 lines = '^! error: UnsupportedInputError: function \S+ contains constructs that LateGCCleanup does not support( \| gc-transition operand bundle: GC state transitions need Julia.s runtime( \(at [^()|]*\))? \| [^|]+)+$'
 replace = '! ok'
@@ -282,131 +122,6 @@ decision = "docs/src/late_lower_gc_frame.md: Input contract"
 # Julia's pipeline: the deviations of the ports it runs apply (`inherits` in passes.jl);
 # these are those whose rewrite differs once the whole pipeline ran.
 
-# The frame slot addresses that LateLowerGCFrame places in each block (JuliaLang/julia#64681)
-# are canonicalized once lowered ("frame slot addresses", inherited from LateLowerGCFrame),
-# but the optimizations that follow can treat them differently from the C++'s, which are
-# all in the entry block. These pipeline outputs are accepted without a comparison; the
-# LateLowerGCFrame outputs of the same inputs are still compared in full.
-[["julia<level=2>"]]
-input = "corpus/gc_safe_call*"
-julia = ["1.12"]
-side = "port"
-accept = '^  %\d+ = load atomic ptr, ptr %\d+ monotonic, align \d+, .*!invariant\.load'
-reason = "the atomic loads of the safepoint page's address (as from Julia 1.13 on) are not merged, where 1.12's plain loads are"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#58828)"
-
-[["julia<level=3>"]]
-input = "corpus/gc_safe_call*"
-julia = ["1.12"]
-side = "port"
-accept = '^  %\d+ = load atomic ptr, ptr %\d+ monotonic, align \d+, .*!invariant\.load'
-reason = "the atomic loads of the safepoint page's address (as from Julia 1.13 on) are not merged, where 1.12's plain loads are"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#58828)"
-
-[["julia<level=1>"]]
-input = "llvmpasses/gcroots.ll"
-julia = ["1.12"]
-side = "cpp"
-accept = '^  %\d+ = getelementptr inbounds ptr, ptr %\d+, i64 \d+$'
-reason = "with the slot addresses computed at their resets, DSE removes a reset that the C++'s (computed once) keeps, and the later resets move"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#64681)"
-
-[["julia<level=2>"]]
-input = "corpus/boxed_capture*"
-julia = ["1.11"]
-side = "cpp"
-accept = '^  %\d+ = getelementptr inbounds ptr, ptr %\d+, i64 \d+$'
-reason = "the slot address of a root stored in a loop is computed in the loop, which gets a preheader of its own; the C++'s is computed in the entry block"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#64681)"
-
-[["julia<level=2>"]]
-julia = ["1.12"]
-side = "port"
-lines = '^(  store ptr null, ptr %\d+, align \d+), !dbg !\d+$'
-replace = '\1'
-reason = "a reset that the optimizations separated from its slot address has the safepoint's debug location, as from Julia 1.14 on; 1.12 resets without one"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#64681)"
-
-[["julia<level=3>"]]
-input = "corpus/boxed_capture*"
-julia = ["1.11"]
-side = "cpp"
-accept = '^  %\d+ = getelementptr inbounds ptr, ptr %\d+, i64 \d+$'
-reason = "the slot address of a root stored in a loop is computed in the loop, which gets a preheader of its own; the C++'s is computed in the entry block"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#64681)"
-
-[["julia<level=3>"]]
-julia = ["1.12"]
-side = "port"
-lines = '^(  store ptr null, ptr %\d+, align \d+), !dbg !\d+$'
-replace = '\1'
-reason = "a reset that the optimizations separated from its slot address has the safepoint's debug location, as from Julia 1.14 on; 1.12 resets without one"
-decision = "docs/src/late_lower_gc_frame.md: Fixes and features of later Julia versions (JuliaLang/julia#64681)"
-
-[["julia<level=1>"]]
-input = "corpus/alloc_refpair*"
-julia = ["1.10", "1.11"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@ijl_gc_\w*alloc\w*\('
-reason = "as AllocOpt's: the C++ of 1.10 and 1.11 keeps an allocation with references and atomic accesses, which the port (1.13's escape analysis) removes, so the C++ output still allocates after the GC lowering"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[["julia<level=1>"]]
-input = "corpus/preserve_ref*"
-julia = ["1.10", "1.11"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@ijl_gc_\w*alloc\w*\('
-reason = "as for alloc_refpair: an allocation initialized with an atomic store"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[["julia<level=2>"]]
-input = "corpus/alloc_refpair*"
-julia = ["1.10", "1.11", "1.12"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@ijl_gc_\w*alloc\w*\('
-reason = "as AllocOpt's: the C++ of 1.10 to 1.12 keeps an allocation with references and atomic accesses, which the port (1.13's escape analysis) removes, so the C++ output still allocates after the GC lowering"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[["julia<level=2>"]]
-input = "corpus/preserve_ref*"
-julia = ["1.10", "1.11", "1.12"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@ijl_gc_\w*alloc\w*\('
-reason = "as for alloc_refpair: an allocation initialized with an atomic store"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[["julia<level=3>"]]
-input = "corpus/alloc_refpair*"
-julia = ["1.10", "1.11", "1.12"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@ijl_gc_\w*alloc\w*\('
-reason = "as AllocOpt's: the C++ of 1.10 to 1.12 keeps an allocation with references and atomic accesses, which the port (1.13's escape analysis) removes, so the C++ output still allocates after the GC lowering"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[["julia<level=3>"]]
-input = "corpus/preserve_ref*"
-julia = ["1.10", "1.11", "1.12"]
-side = "cpp"
-accept = '^  %\d+ = call [^@]*@ijl_gc_\w*alloc\w*\('
-reason = "as for alloc_refpair: an allocation initialized with an atomic store"
-decision = "docs/src/index.md: AllocOpt escape analysis"
-
-[["julia<level=2>"]]
-input = "llvmpasses/gc-writebarrier-volatile.ll"
-julia = ["1.12", "1.13"]
-side = "port"
-lines = '^declare void @julia\.write_barrier\(ptr, ptr\)(?: local_unnamed_addr)?$'
-reason = "as AllocOpt's: the port keeps a write barrier whose child is a removed allocation, where the C++ erases it; the barrier is lowered later, but its declaration stays"
-decision = "docs/src/index.md: AllocOpt write barriers"
-
-[["julia<level=3>"]]
-input = "llvmpasses/gc-writebarrier-volatile.ll"
-julia = ["1.12", "1.13"]
-side = "port"
-lines = '^declare void @julia\.write_barrier\(ptr, ptr\)(?: local_unnamed_addr)?$'
-reason = "as AllocOpt's: the port keeps a write barrier whose child is a removed allocation, where the C++ erases it; the barrier is lowered later, but its declaration stays"
-decision = "docs/src/index.md: AllocOpt write barriers"
-
 [["julia<level=0>"]]
 input = "llvmpasses/late-lower-gc-s*.ll"
 side = "cpp"
@@ -435,16 +150,8 @@ accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
 reason = "as LateLowerGCFrame's: the C++ orders the frame slots of allocas by address, which varies between runs; once FinalLowerGC lowered the frame, the order can't be canonicalized, and later passes may optimize the slot accesses differently"
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
-[["julia<level=1>"]]
-input = "llvmpasses/late-lower-gc.ll"
-side = "both"
-canonicalize = "GC frame zero alignment"
-reason = "the non-volatile frame memset gains the alloca's stronger alignment during optimization, while the C++ pass's volatile memset keeps align 16; the canonicalizer checks that the alloca proves the stronger alignment"
-decision = "docs/src/final_lower_gc.md: non-volatile frame initialization"
-
 [["julia<level=0>"]]
 input = "llvmpasses/late-lower-gc.ll"
-julia = ["1.13", "1.14", "1.15"]
 side = "both"
 canonicalize = "without overaligned padding fixture"
 reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_padding holds two allocas, whose frame slots the C++ orders by address; once lowered, they can't be canonicalized, so that function is compared by LateLowerGCFrame's comparison only"
@@ -452,7 +159,6 @@ decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=1>"]]
 input = "llvmpasses/late-lower-gc.ll"
-julia = ["1.13", "1.14", "1.15"]
 side = "both"
 canonicalize = "without overaligned padding fixture"
 reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_padding holds two allocas, whose frame slots the C++ orders by address; once lowered, they can't be canonicalized, so that function is compared by LateLowerGCFrame's comparison only"
@@ -460,7 +166,6 @@ decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=2>"]]
 input = "llvmpasses/late-lower-gc.ll"
-julia = ["1.13", "1.14", "1.15"]
 side = "both"
 canonicalize = "without overaligned padding fixture"
 reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_padding holds two allocas, whose frame slots the C++ orders by address; once lowered, they can't be canonicalized, so that function is compared by LateLowerGCFrame's comparison only"
@@ -468,44 +173,26 @@ decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=3>"]]
 input = "llvmpasses/late-lower-gc.ll"
-julia = ["1.13", "1.14", "1.15"]
 side = "both"
 canonicalize = "without overaligned padding fixture"
 reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_padding holds two allocas, whose frame slots the C++ orders by address; once lowered, they can't be canonicalized, so that function is compared by LateLowerGCFrame's comparison only"
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
-
 
 # The deviations of the ports that only run in the comparison of Julia's pipeline, which
 # inherits them (they have no comparison of their own here).
 
 [[FinalLowerGC]]
-julia = ["1.10", "1.11", "1.12", "1.13"]
-side = "port"
-lines = '^(  call void @llvm\.memset\.p0\.i64\(ptr )(?:noundef nonnull )?(align \d+ )(?:dereferenceable\(\d+\) )?(%\d+, i8 0, i64 \d+), i1 false\), !tbaa !\d+$'
-replace = '\1\2\3, i1 true)'
-reason = "the GC frame is zeroed by a non-volatile memset with the frame's TBAA tag, as from Julia 1.14 on (the C++ of 1.10 to 1.13 passes the tag as the volatility flag), which later passes may annotate"
-decision = "FinalLowerGC deviation (docs/src/final_lower_gc.md, JuliaLang/julia#62061)"
-
-[[FinalLowerGC]]
-julia = ["1.10"]
-side = "both"
-lines = '^(  %\d+ = call noalias nonnull )dereferenceable\(\d+\) (ptr addrspace\(10\) @ijl_gc_(?:pool|big|small)_alloc\w*\(.*)$'
-replace = '\1\2'
-reason = "an allocation of a constant size is dereferenceable for the object's size, as from Julia 1.11 on; the C++ of 1.10 claims the size of the pool's objects, or of a big allocation, which can't be derived from the port's"
-decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#51218)"
+julia = ["1.14"]
+side = "cpp"
+canonicalize = "frame slot byte offsets"
+reason = "frame slots at constant indices are addressed with byte offsets, as from Julia 1.15 on (JuliaLang/julia#65275); the C++ of 1.14 indexes pointers"
+decision = "docs/src/final_lower_gc.md: Differences with Julia's C++ pass"
 
 [[FinalLowerGC]]
 side = "both"
 canonicalize = "GC frame push order"
 reason = "the previous-frame load and address are independent arguments of a C++ builder call, so their instruction order depends on the compiler that built Julia"
 decision = "src/passes/final_lower_gc.jl: lower_push_gc_frame!"
-
-[[LowerPTLSPass]]
-julia = ["1.10", "1.11"]
-side = "port"
-canonicalize = "thread pointer inbounds"
-reason = "the GEP that adds the TLS offset to the thread pointer is `inbounds`, as from Julia 1.12 on"
-decision = "docs/src/lower_ptls.md: Differences from the C++ pass (JuliaLang/julia#55682)"
 
 [[LowerPTLSPass]]
 side = "port"
@@ -515,7 +202,6 @@ decision = "LowerPTLS deviation (docs/src/lower_ptls.md)"
 
 [[LowerPTLSPass]]
 input = "gpucompiler/*"
-julia = ["1.14", "1.15"]
 side = "both"
 lines = '^! (crashed \| .*|error: LowerPTLSError: can.t read the thread pointer for target .*)$'
 replace = '! no thread pointer'
@@ -523,7 +209,7 @@ reason = "as above, where the C++'s llvm_unreachable crashes instead"
 decision = "LowerPTLS deviation (docs/src/lower_ptls.md)"
 
 [[RemoveJuliaAddrspaces]]
-julia = ["1.10", "1.11", "1.12", "1.13", "1.14"]
+julia = ["1.14"]
 side = "both"
 lines = '^(\S+:)\s+; preds = .*$'
 replace = '\1'
@@ -531,7 +217,6 @@ reason = "function bodies are moved, which keeps the order of the uses of blocks
 decision = "docs/src/remove_addrspaces.md: Differences with Julia's C++ passes (JuliaLang/julia#65016)"
 
 [[RemoveJuliaAddrspaces]]
-julia = ["1.14", "1.15"]
 side = "port"
 lines = '^(@.* = external .*global .*), !julia\.constgv !\d+$'
 replace = '\1'
@@ -539,27 +224,10 @@ reason = "the metadata of global declarations is kept (the code generator of Jul
 decision = "RemoveJuliaAddrspaces deviation D3 (docs/src/remove_addrspaces.md)"
 
 [[RemoveJuliaAddrspaces]]
-julia = ["1.14", "1.15"]
 side = "both"
 canonicalize = "metadata numbers"
 reason = "as above: the metadata the C++ drops renumbers the other nodes"
 decision = "RemoveJuliaAddrspaces deviation D3 (docs/src/remove_addrspaces.md)"
-
-[["julia<level=0>"]]
-input = "inputs/gc-frame-debugloc.ll"
-julia = ["1.10"]
-side = "both"
-canonicalize = "metadata numbers"
-reason = "Julia 1.10's FinalLowerGC gives the frame's push the debug location of the allocation that follows it, which is then numbered before the frame's TBAA tag; the port's frame memset has that tag (a recorded FinalLowerGC deviation), which numbers it first"
-decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#62061)"
-
-[["julia<level=1>"]]
-input = "inputs/gc-frame-debugloc.ll"
-julia = ["1.10"]
-side = "both"
-canonicalize = "metadata numbers"
-reason = "as for level 0"
-decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#62061)"
 
 [["julia<level=0>"]]
 input = "corpus/*push*"

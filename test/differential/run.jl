@@ -202,26 +202,6 @@ function error_text(spec::PassSpec, err)
     return "! error: " * one_line(msg)
 end
 
-# The ports apply improvements of later Julia versions to the IR of every version. Each has
-# an option that leaves it out, which the ports are compared with on the versions whose C++
-# doesn't have it, in the pass and in the pipelines that run it.
-const PORT_OPTIONS = let v = JuliaIR.Dialect(VERSION).minor
-    Dict{String,NamedTuple}(
-        "jl-late-lower-gc-frame" => (;
-            slot_resets = v >= v"1.12",     # JuliaLang/julia#52935
-            frame_elision = v >= v"1.13",   # JuliaLang/julia#58794
-            root_allocas_first = v <= v"1.11",  # JuliaLang/julia#55767
-            prologue_store_elision = v >= v"1.12",  # JuliaLang/julia#55767
-            fresh_barrier_elision = v >= v"1.14",   # JuliaLang/julia#63878
-            extract_simplify = v >= v"1.12",        # JuliaLang/julia#55045
-        ),
-        "jl-final-lower-gc" => (;
-            skip_unused = v >= v"1.13",     # JuliaLang/julia#57380
-            debugloc_next = v == v"1.10",   # JuliaLang/julia#50741
-            frame_slot_bytes = v >= v"1.15",    # JuliaLang/julia#65275
-        ))
-end
-
 # run a pipeline on a copy of `text` (in its own context, so that type names don't clash)
 function run_side(spec::PassSpec, text::String, pipeline::String)
     remarks = LLVM.Remark[]
@@ -230,7 +210,7 @@ function run_side(spec::PassSpec, text::String, pipeline::String)
         tm = JuliaIR.target_machine(mod)
         try
             @dispose pb=PassBuilder(; remarks=r -> push!(remarks, r)) begin
-                JuliaIR.register!(pb; ports=true, options=PORT_OPTIONS)
+                JuliaIR.register!(pb; ports=true)
                 add!(pb, pipeline)
                 tm === nothing ? run!(pb, mod) : run!(pb, mod, tm)
             end
@@ -642,129 +622,6 @@ function canonical_frame_slots(lines)
 end
 CANONICALIZATIONS["frame slots"] = canonical_frame_slots
 
-# Julia 1.14 (JuliaLang/julia#64681, backported to 1.13.5 and 1.10.14) computes the frame
-# slot address of a rooted alloca again in each block that uses it, and that of a tracked
-# store right before the store; older versions compute both once, right after the frame is
-# created. It also resets the slots of values that died at a safepoint in the order of the
-# slots, at the safepoint's debug location. Bring both placements to one form: a slot
-# whose every fetch has a single use, a store to it (tracked stores, and the stores and
-# resets of colored roots, which both placements fetch at each store), is fetched right
-# before that store; any other slot is fetched once, right after the frame is created, in
-# the order of the slots; adjacent resets are in the order of their slots, without a debug
-# location. The values and blocks of the function are then numbered in the order of their
-# definitions. This applies to the frame as LateLowerGCFrame leaves it
-# (`julia.new_gc_frame`, `julia.get_gc_frame_slot`) and as FinalLowerGC lowers it (an
-# alloca of pointers, GEPs into it). Each rewrite keeps the function's meaning (it moves
-# pure address computations, and reorders null stores to distinct slots), so it can only
-# hide where an address is computed, and the order and debug locations of a run of
-# resets, also in an alloca
-# of pointers that isn't a frame. A module with unnamed types (`%0 = type ...`) or quoted
-# names that look like local values (`@"%3"`) is left as is, as the renumbering would
-# rename those too. Must run before "frame slots", which tells the slots of allocas by
-# their single fetch.
-function canonical_slot_addresses(lines)
-    out = String.(lines)
-    any(l -> occursin(r"^%\d+ = type |\"%\d", l), out) && return out
-    frame_res = (r"^  (%\d+) = call (?:align \d+ )?ptr @julia\.new_gc_frame\(i32 \d+\)$",
-                 r"^  (%\d+) = alloca (?:ptr, i32 \d+|\[\d+ x ptr\]), align \d+$")
-    fetch_res = (r"^  (%\d+) = (call ptr @julia\.get_gc_frame_slot\(ptr (%\d+), i32 (\d+)\)(?:, !dbg !\d+)?)$",
-                 r"^  (%\d+) = (getelementptr inbounds ptr, ptr (%\d+), i(?:32|64) (\d+)(?:, !dbg !\d+)?)$")
-    match_any(res, line) = something((match(re, line) for re in res)..., Some(nothing))
-    starts = findall(l -> startswith(l, "define "), out)
-    for from in reverse(starts)
-        finish = findnext(==("}"), out, from)
-        finish === nothing && continue
-        body = out[from+1:finish-1]
-        frames = Set{String}()
-        fetches = Dict{String,Tuple{String,Int}}()  # address => (frame, slot)
-        fetched = Dict{String,String}()             # address => what computes it
-        for line in body
-            m = match_any(frame_res, line)
-            m === nothing || push!(frames, m[1])
-        end
-        for line in body
-            m = match_any(fetch_res, line)
-            (m === nothing || !(m[3] in frames)) && continue
-            fetches[m[1]] = (String(m[3]), parse(Int, m[4]))
-            fetched[m[1]] = m[2]
-        end
-        isempty(fetches) && continue
-        is_slot_fetch(line) = (m = match_any(fetch_res, line)) !== nothing && haskey(fetches, m[1])
-        fetch_line(v) = "  $v = $(fetched[v])"
-        uses = Dict(v => Int[] for v in keys(fetches))
-        for (i, line) in enumerate(body)
-            is_slot_fetch(line) && continue
-            for m in eachmatch(r"%\d+\b", line)
-                haskey(uses, m.match) && push!(uses[m.match], i)
-            end
-        end
-        stored(v) = length(uses[v]) == 1 &&
-            occursin(Regex("^  store .*, ptr \\Q$v\\E(?:,|\$)"), body[only(uses[v])])
-        sunk = Set(s for s in values(fetches)
-                   if all(stored(v) for (v, t) in fetches if t == s))
-        hoisted = Dict{Tuple{String,Int},String}()   # slot => the address that stays
-        for line in body
-            is_slot_fetch(line) || continue
-            v = match_any(fetch_res, line)[1]
-            fetches[v] in sunk || get!(hoisted, fetches[v], v)
-        end
-        before = Dict{Int,Vector{String}}()           # line => addresses fetched before it
-        for (v, s) in fetches
-            s in sunk && push!(get!(before, only(uses[v]), String[]), v)
-        end
-        moved = String[]
-        for (i, line) in enumerate(body)
-            is_slot_fetch(line) && continue
-            for v in sort(get(before, i, String[]); by=v -> fetches[v])
-                push!(moved, fetch_line(v))
-            end
-            push!(moved, replace(line, r"%\d+\b" => v ->
-                haskey(fetches, v) && !(fetches[v] in sunk) ? hoisted[fetches[v]] : v))
-            f = match_any(frame_res, line)
-            f === nothing && continue
-            for s in sort([s for s in keys(hoisted) if s[1] == f[1]]; by=last)
-                push!(moved, fetch_line(hoisted[s]))
-            end
-        end
-        # runs of resets (a fetch and a null store to it), without a debug location, in the
-        # order of their slots
-        reset_at(i) = i < length(moved) && (m = match_any(fetch_res, moved[i])) !== nothing &&
-            haskey(fetches, m[1]) && occursin(Regex(
-                "^  store ptr(?: addrspace\\(10\\))? null, ptr \\Q$(m[1])\\E, align \\d+(?:, !dbg !\\d+)?\$"), moved[i+1])
-        i = 1
-        while i <= length(moved)
-            j = i
-            while reset_at(j)
-                j += 2
-            end
-            if j > i
-                pairs = [replace.(moved[k:k+1], r", !dbg !\d+$" => "") for k in i:2:j-1]
-                sort!(pairs; by=p -> fetches[match_any(fetch_res, p[1])[1]])
-                moved[i:j-1] = reduce(vcat, pairs)
-            end
-            i = max(j, i + 1)
-        end
-        # number definitions in order, after the arguments and the entry block; a block's
-        # label is padded to a column that depends on its number
-        defined = String[]
-        for line in moved
-            m = match(r"^(?:  (%\d+) = |(\d+):)", line)
-            m === nothing || push!(defined, something(m[1], "%" * something(m[2], "")))
-        end
-        first_number = minimum(v -> parse(Int, v[2:end]), defined)
-        number = Dict(v => "%$(first_number + k - 1)" for (k, v) in enumerate(defined))
-        renumbered = map(moved) do line
-            label = match(r"^(\d+):\s*(.*)$", line)
-            label === nothing || (line = "%$(label[1]): $(label[2])")
-            line = replace(line, r"%\d+\b" => v -> get(number, v, v))
-            label === nothing ? line : String(rstrip(line[2:end]))
-        end
-        out = [out[1:from]; renumbered; out[finish:end]]
-    end
-    return out
-end
-CANONICALIZATIONS["frame slot addresses"] = canonical_slot_addresses
-
 # late-lower-gc.ll's overaligned_gc_padding has two four-pointer allocas, aligned to
 # 64 bytes. Slots 6 and 14 in its 18-slot frame are disjoint and large enough for both
 # (the two header words make their byte offsets 64 and 128). Match the complete known
@@ -854,25 +711,6 @@ function canonical_frame_push(lines)
 end
 CANONICALIZATIONS["GC frame push order"] = canonical_frame_push
 
-# late-lower-gc.ll has two 64-byte-aligned frames with 16 and 20 pointers. Optimizers
-# strengthen their non-volatile memsets to align 64 but leave the C++ volatile ones at
-# align 16. Check the exact allocation, pointer and byte count before normalizing.
-function canonical_frame_zero_alignment(lines)
-    out = String.(lines)
-    for i in 2:length(out)
-        alloca = match(r"^  (%\d+) = alloca \[(16|20) x ptr\], align 64$", out[i-1])
-        alloca === nothing && continue
-        memset = match(r"^(  call void @llvm\.memset\.p0\.i64\(ptr align )(\d+)( (%\d+), i8 0, i64 (\d+), i1 (?:true|false)\).*)$", out[i])
-        memset === nothing && continue
-        memset[4] == alloca[1] || continue
-        parse(Int, memset[5]) == 8 * parse(Int, alloca[2]) || continue
-        parse(Int, memset[2]) in (16, 64) || continue
-        out[i] = memset[1] * "16" * memset[3]
-    end
-    return out
-end
-CANONICALIZATIONS["GC frame zero alignment"] = canonical_frame_zero_alignment
-
 # Metadata nodes are numbered in the order LLVM meets them, so a node that one side adds
 # or drops renumbers the others: number them by their first reference instead (in the IR,
 # then in the nodes in that order), and list them in that order. References are only
@@ -917,24 +755,39 @@ function canonical_metadata_numbers(lines)
 end
 CANONICALIZATIONS["metadata numbers"] = canonical_metadata_numbers
 
-# Julia 1.12 (JuliaLang/julia#55682) adds the TLS offset to the thread pointer with an
-# `inbounds` GEP, which the port emits on every version: drop the flag from the GEPs whose
-# base is the thread pointer that LowerPTLS reads with inline assembly in the same
-# function, and from no other GEP.
-function without_thread_pointer_inbounds(lines)
+# Julia 1.15 (JuliaLang/julia#65275) addresses a GC frame slot at a constant index with its
+# byte offset, which FinalLowerGC's port does on every version; the C++ of 1.14 indexes
+# pointers. Rewrite the latter into the former: a GEP over pointers with a constant index
+# past the frame's two header words and inside the frame becomes `getelementptr inbounds
+# nuw i8` with the byte offset, of the index type of the module's data layout. A frame is
+# what FinalLowerGC allocates: an array alloca of pointers (`alloca ptr, i32 N`), aligned
+# to at least 16 bytes. GEPs into other allocas, of the header, outside the frame or at a
+# dynamic index stay as they are.
+function frame_slot_byte_offsets(lines)
     out = String.(lines)
-    pointers = Set{String}()
+    m = something((match(r"^target datalayout = \"(.*)\"$", l) for l in out)..., Some(nothing))
+    layout = m === nothing ? "" : m[1]
+    # the stride of a GEP over pointers is their allocation size
+    stride, index_bits = @dispose ctx=Context() dl=LLVM.DataLayout(layout) begin
+        LLVM.abi_size(dl, LLVM.PointerType()), LLVM.width(LLVM.index_type(dl))
+    end
+    frames = Dict{String,Int}()     # frame => slots, per function
     for (i, line) in enumerate(out)
-        startswith(line, "define ") && empty!(pointers)
-        m = match(r"^  (%\d+) = call ptr asm \"(?:movq %fs:0, \$0|movl %gs:0, \$0|mrs \$0, tpidr_el0|mrc p15, 0, \$0, c13, c0, 3|mv \$0, tp|mrs \$0, tpidrro_el0\\0A\\09and \$0, \$0, #-8)\", \"=r\"\(\)", line)
-        m === nothing || push!(pointers, m[1])
-        m = match(r"^(  %\d+ = getelementptr )inbounds (i8, ptr (%\d+), .*)$", line)
-        (m !== nothing && m[3] in pointers) || continue
-        out[i] = m[1] * m[2]
+        startswith(line, "define ") && empty!(frames)
+        m = match(r"^  (%\d+) = alloca ptr, i32 (\d+), align (\d+)(?:, !dbg !\d+)?$", line)
+        if m !== nothing
+            parse(Int, m[3]) >= 16 && (frames[m[1]] = parse(Int, m[2]))
+            continue
+        end
+        m = match(r"^(  %\d+ = getelementptr inbounds) ptr, ptr (%\d+), i(?:32|64) (\d+)(.*)$", line)
+        m === nothing && continue
+        index = parse(Int, m[3])
+        (haskey(frames, m[2]) && 2 <= index < frames[m[2]]) || continue
+        out[i] = "$(m[1]) nuw i8, ptr $(m[2]), i$index_bits $(index * stride)$(m[4])"
     end
     return out
 end
-CANONICALIZATIONS["thread pointer inbounds"] = without_thread_pointer_inbounds
+CANONICALIZATIONS["frame slot byte offsets"] = frame_slot_byte_offsets
 
 # Whether the recorded deviations explain the difference of two outputs (`:excepted`),
 # accept it without a comparison (`:accepted`) or not (`:different`), which exceptions

@@ -87,21 +87,18 @@ Fixes of later Julia versions, applied to the IR of every version:
   has a use are skipped, so that the runtime functions aren't declared in modules that
   don't call them. Julia 1.11 and 1.12 declare them in every module with a function with
   a GC stack (Julia 1.10's module pass declares them in every module, which the port
-  keeps). The differential tests compare Julia 1.11 and 1.12 with the port's
-  `skip_unused=false`, which leaves this out.
+  keeps).
 - Julia 1.11 (JuliaLang/julia#50741): the frame's allocation and push are inserted at the
   intrinsics that they replace, with their debug location (LateLowerGCFrame gives them
   none). Julia 1.10 inserts them after the intrinsics, with the debug location of the
-  next instruction, such as an allocation that follows the push. The differential tests
-  compare Julia 1.10 with the port's `debugloc_next=true`.
+  next instruction, such as an allocation that follows the push.
 - Julia 1.15 (JuliaLang/julia#65275): a frame slot at a constant index is addressed with
   its byte offset (`getelementptr inbounds nuw i8`, without `nuw` before LLVM 19), whose
   type is the data layout's GEP index type for the frame's address space; older versions
   use indices of pointers. The GEPs are equivalent, but InstCombine canonicalizes
   the latter to the former, and requeues the frame for each slot address it rewrites.
   Julia 1.15's pass only accepts constant slots; the port keeps the GEP over pointers for
-  others. The differential tests compare the older versions with the port's
-  `frame_slot_bytes=false`.
+  others.
 
 - Julia 1.11: the values that the pass creates are named (`frame.nroots`, `frame.prev`,
   `task.gcstack`); nothing looks these names up, so Julia 1.10's unnamed values are not

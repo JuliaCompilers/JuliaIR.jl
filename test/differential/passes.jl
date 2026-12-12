@@ -216,28 +216,16 @@ const PIPELINE_PASSES = ["RemoveNI", "AllocOpt", "PropagateJuliaAddrspaces", "De
                          "FinalLowerGC", "LowerPTLSPass", "CPUFeatures",
                          "JuliaMultiVersioning"]
 #
-# Two deviations would hide everything else they touch, so the comparison aligns them:
-# - A module without a triple is for the host in LowerPTLS's port, where the C++ reaches
-#   `llvm_unreachable`: such modules get the host's triple first.
-# - Before Julia 1.14, FinalLowerGC's port zeroes the GC frame with a non-volatile memset,
-#   which at levels 2 and 3 lets later passes remove stores to the frame that the C++'s
-#   volatile one keeps: there, the C++ side is the rebuilt pipeline with Julia's C++
-#   passes, except for FinalLowerGC's port (levels 0 and 1, and the test of the pipeline's
-#   structure, check that rebuilt pipeline against Julia's).
+# A module without a triple is for the host in LowerPTLS's port, where the C++ reaches
+# `llvm_unreachable`, which would hide everything else: such modules get the host's triple
+# first.
 function host_triple!(mod::LLVM.Module)
     isempty(mod.triple) && (mod.triple = LLVM.default_triple())
     return mod
 end
 for level in 0:3
-    cpp = "julia<level=$level>"
-    inherits = PIPELINE_PASSES
-    if level >= 2 && JuliaIR.Dialect(VERSION).minor < v"1.14"
-        cpp = replace(JuliaIR.pipeline(; level, ports=false),
-                      r"\bFinalLowerGC\b" => "jl-final-lower-gc")
-        # both sides run FinalLowerGC's port, so its deviations don't apply
-        inherits = filter(!=("FinalLowerGC"), inherits)
-    end
-    push!(PASS_SPECS, PassSpec("julia<level=$level>"; cpp, port=JuliaIR.pipeline(; ports=true, level),
+    push!(PASS_SPECS, PassSpec("julia<level=$level>"; cpp="julia<level=$level>",
+                               port=JuliaIR.pipeline(; ports=true, level),
                                kind=:module, prepare=Pair{String,Any}["" => host_triple!],
-                               cpp_runs=8, aborts=true, inherits))
+                               cpp_runs=8, aborts=true, inherits=PIPELINE_PASSES))
 end

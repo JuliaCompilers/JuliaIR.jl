@@ -4,27 +4,8 @@
 # Version differences live in `Dialect`; deliberate changes are documented in
 # docs/src/final_lower_gc.md.
 
-# Improvements of later Julia versions that the port applies to the IR of every version, as
-# keyword-only options of the pass with their defaults. They change how the pass lowers,
-# not the IR or the runtime it works with, and are only turned off to compare the port
-# with the C++ pass of older versions (test/differential/run.jl).
-const FINAL_LOWER_GC_ADOPTED = (;
-    # skip the functions of a module in which no GC intrinsic has a use (Julia 1.13,
-    # JuliaLang/julia#57380)
-    skip_unused = true,
-    # insert the frame's allocation and push after the intrinsics, with the debug location
-    # of the next instruction (Julia 1.10; 1.11 inserts them at the intrinsics, with their
-    # debug location, JuliaLang/julia#50741)
-    debugloc_next = false,
-    # address frame slots with byte offsets, the form InstCombine canonicalizes to (Julia
-    # 1.15, JuliaLang/julia#65275)
-    frame_slot_bytes = true,
-)
-
 mutable struct FinalLowerGC
     dialect::Dialect
-    # which of the improvements of later Julia versions apply (`FINAL_LOWER_GC_ADOPTED`)
-    adopted::typeof(FINAL_LOWER_GC_ADOPTED)
     mod::LLVM.Module
     builder::IRBuilder
     gc::GCCodegen
@@ -39,8 +20,7 @@ end
 function FinalLowerGC(opts::PassOptions, mod::LLVM.Module, builder::IRBuilder)
     dialect = opts.dialect
     gc = GCCodegen(dialect, mod, builder, runtime_layout(dialect))
-    return FinalLowerGC(dialect, opts.extra[keys(FINAL_LOWER_GC_ADOPTED)], mod, builder, gc,
-                        JuliaFunctions(mod, dialect), nothing,
+    return FinalLowerGC(dialect, mod, builder, gc, JuliaFunctions(mod, dialect), nothing,
                         Dict{Symbol,LLVM.Function}(), false)
 end
 
@@ -121,7 +101,9 @@ function has_use(mod::LLVM.Module, name::String)
     return f !== nothing && !isempty(f.uses)
 end
 
-# whether any function of the module uses a GC intrinsic (`skip_unused`)
+# whether any function of the module uses a GC intrinsic: if none does, the functions are
+# skipped, so that the runtime functions aren't declared (Julia 1.13,
+# JuliaLang/julia#57380; adopted for every version)
 should_run_final_gc(p::FinalLowerGC) =
     any(name -> has_use(p.mod, name), FINAL_GC_INTRINSICS) ||
     any(name -> has_use(p.mod, name), write_barrier_names(p.dialect))
@@ -130,13 +112,11 @@ should_run_final_gc(p::FinalLowerGC) =
 ## positions
 
 # position the builder for the code that replaces `target`, like C++'s `IRBuilder<>`
-# constructed at an instruction: before it, with its debug location, or, where Julia 1.10
-# inserts after it (`IRBuilder<>(target->getNextNode())`, with `debugloc_next`), before
-# the next instruction
-function position_for!(p::FinalLowerGC, target::Instruction; after::Bool=false)
-    at = after ? target.next::Instruction : target
-    position!(p.builder, LLVM.before(at))
-end
+# constructed at an instruction: before it, with its debug location (Julia 1.11,
+# JuliaLang/julia#50741; adopted for every version, where 1.10 inserts the frame's
+# allocation and push after it, with the debug location of the next instruction)
+position_for!(p::FinalLowerGC, target::Instruction) =
+    position!(p.builder, LLVM.before(target))
 
 
 ## lowerings
@@ -146,7 +126,7 @@ end
 function lower_new_gc_frame!(p::FinalLowerGC, target::Instruction)
     builder = p.builder
     nroots = Int(limited_value(target.arguments[1]::LLVM.ConstantInt))
-    position_for!(p, target; after=p.adopted.debugloc_next)
+    position_for!(p, target)
     T_int32 = LLVM.Int32Type()
     frame_alloca = array_alloca!(builder, p.gc.T_prjlvalue, ConstantInt(T_int32, nroots + 2))
     # LateLowerGCFrame records a stronger alignment that allocas moved into the frame need
@@ -173,7 +153,7 @@ function lower_push_gc_frame!(p::FinalLowerGC, target::Instruction)
     T_int32 = LLVM.Int32Type()
     T_ptr = LLVM.PointerType(AS_GENERIC)
     align = pointer_align(p.gc)
-    position_for!(p, target; after=p.adopted.debugloc_next)
+    position_for!(p, target)
     nroots_addr = inbounds_gep!(builder, p.gc.T_prjlvalue, gcframe, [ConstantInt(T_int32, 0)],
                                 "frame.nroots")
     # `JL_GC_ENCODE_PUSHARGS`
@@ -211,8 +191,9 @@ function lower_get_gc_frame_slot!(p::FinalLowerGC, target::Instruction)
     gcframe, index = target.arguments
     position_for!(p, target)
     # Julia 1.15 requires a constant index; the GEP over pointers serves any other
-    gep = if p.adopted.frame_slot_bytes && index isa LLVM.ConstantInt
+    gep = if index isa LLVM.ConstantInt
         # InstCombine's canonical form: it would requeue the frame for each GEP it rewrites
+        # (Julia 1.15, JuliaLang/julia#65275; adopted for every version)
         offset = (convert(UInt64, index) + GC_FRAME_HEADER_SLOTS) * pointer_size(p.gc)
         T_index = index_type(p.gc.dl, pointer_addrspace(gcframe))
         gep = inbounds_gep!(builder, LLVM.Int8Type(), gcframe, [ConstantInt(T_index, offset)])
@@ -333,7 +314,7 @@ function final_lower_gc_function!(p::FinalLowerGC, f::LLVM.Function; declare::Bo
     mod = p.mod
     p.pgcstack = function_gcstack(p, f)
     p.pgcstack === nothing && return :skipped
-    p.adopted.skip_unused && !should_run_final_gc(p) && return :skipped
+    should_run_final_gc(p) || return :skipped
     if declare
         check_declarations(p, (f,))
         declare_runtime_functions!(p)
@@ -408,11 +389,10 @@ function final_lower_gc_module!(mod::LLVM.Module, am, opts::PassOptions)
     @dispose builder=IRBuilder() begin
         p = FinalLowerGC(opts, mod, builder)
         functions = [f for f in mod.functions if !isdeclaration(f)]
-        # the functions with a GC stack are lowered (or skipped as a whole, with
-        # `skip_unused`); check them all before lowering the first
+        # the functions with a GC stack are lowered (or skipped as a whole, without GC
+        # intrinsics); check them all before lowering the first
         lowered = filter(f -> function_gcstack(p, f) !== nothing, functions)
-        if dialect.gc_final_module || !isempty(lowered) &&
-                (!p.adopted.skip_unused || should_run_final_gc(p))
+        if dialect.gc_final_module || !isempty(lowered) && should_run_final_gc(p)
             check_declarations(p, lowered)
         end
         if dialect.gc_final_module
@@ -434,19 +414,17 @@ function final_lower_gc_module!(mod::LLVM.Module, am, opts::PassOptions)
     end
 end
 
-const FINAL_LOWER_GC_OPTIONS = map(d -> option(Bool, d; text=false), FINAL_LOWER_GC_ADOPTED)
 const FINAL_LOWER_GC_MODULE = define_pass("jl-final-lower-gc", :module,
                                           final_lower_gc_module!;
-                                          required=true, options=FINAL_LOWER_GC_OPTIONS,
+                                          required=true,
                                           cpp_name="FinalLowerGC")
 const FINAL_LOWER_GC_FUNCTION = define_pass("jl-final-lower-gc", :function,
                                             final_lower_gc!;
-                                            required=true, options=FINAL_LOWER_GC_OPTIONS,
+                                            required=true,
                                             cpp_name="FinalLowerGC")
 
 """
-    JuliaIR.FinalLowerGCPass(; ports=nothing, kind=:auto, skip_unused=true,
-                               debugloc_next=false, frame_slot_bytes=true)
+    JuliaIR.FinalLowerGCPass(; ports=nothing, kind=:auto)
 
 Julia's final GC lowering (`jl-final-lower-gc` in a pipeline, `FinalLowerGC` in Julia's
 pipelines): lowers the GC frame intrinsics that LateLowerGCFrame emits, allocations,
@@ -459,20 +437,6 @@ The pass is both a module pass and a function pass; `kind` selects one (`:module
 
 Allocations of a constant size are lowered to the pool of their size class in the running
 Julia's GC (see [`JuliaIR.gc_pool_class`](@ref)).
-
-The port applies improvements of later Julia versions to the IR of every version (see the
-documentation). Each has a keyword-only option of the port, which only exists to compare
-the port with the C++ pass of the versions without it, not for use:
-
-- `skip_unused=true`: the functions of a module in which no GC intrinsic has a use are
-  skipped, so that the runtime functions aren't declared (JuliaLang/julia#57380; from
-  Julia 1.13 on);
-- `debugloc_next=false`: the frame's allocation and push are inserted at the intrinsics
-  that they replace, with their debug location (JuliaLang/julia#50741; from Julia 1.11
-  on), rather than after them with the debug location of the next instruction;
-- `frame_slot_bytes=true`: frame slots are addressed with byte offsets (`getelementptr
-  inbounds nuw i8`, without `nuw` before LLVM 19) rather than with indices of pointers
-  (JuliaLang/julia#65275; from Julia 1.15 on).
 
 See [`JuliaIR.Pass`](@ref) for `ports`, which selects this package's port or Julia's
 C++ pass.

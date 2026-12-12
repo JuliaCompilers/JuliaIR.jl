@@ -79,8 +79,6 @@ mutable struct State
     # allocas that are sunk into the GC frame, with their number of roots, in order
     array_allocas::Vector{Instruction}
     array_alloca_roots::Dict{Value,Int}
-    # the allocas of tracked pointers, when they come first (`root_allocas_first`)
-    root_allocas::Vector{Instruction}
     tracked_stores::Vector{Tuple{Instruction,Int}}
 end
 
@@ -88,8 +86,7 @@ State(f::LLVM.Function) =
     State(f, -1, -1, Dict{Value,Int}(), Dict{Value,Vector{Int}}(), Dict{Int,Value}(),
           BitSet[], Dict{BasicBlock,BBState}(), Dict{Int,Vector{Int}}(),
           Pair{Instruction,Vector{Int}}[], Instruction[], Int[], BitSet[], Vector{Int}[],
-          Vector{Int}[], Instruction[], Dict{Value,Int}(), Instruction[],
-          Tuple{Instruction,Int}[])
+          Vector{Int}[], Instruction[], Dict{Value,Int}(), Tuple{Instruction,Int}[])
 
 bb_state(S::State, bb::BasicBlock) = get!(BBState, S.bb_states, bb)
 
@@ -136,30 +133,6 @@ GCIntrinsics() = GCIntrinsics(
     Intrinsic("llvm.memset.inline"),
 )
 
-# Improvements of later Julia versions that the port applies to the IR of every version, as
-# keyword-only options of the pass with their defaults. They change how the pass lowers,
-# not the IR or the runtime it works with, and are only turned off to compare the port
-# with the C++ pass of older versions (test/differential/run.jl).
-const LATE_LOWER_GC_ADOPTED = (;
-    # reset the frame slots of values that died (Julia 1.12, JuliaLang/julia#52935)
-    slot_resets = true,
-    # no frame without a safepoint after the first definition (Julia 1.13, #58794)
-    frame_elision = true,
-    # give the allocas of tracked pointers their frame slots before the other rooted
-    # allocas, by position rather than by order in the function (Julia 1.11 and older;
-    # 1.12 no longer does, #55767)
-    root_allocas_first = false,
-    # remove null stores to rooted allocas in the prologue, as frame slots start out null
-    # (Julia 1.12, #55767)
-    prologue_store_elision = true,
-    # remove write barriers on objects allocated since the last safepoint (Julia 1.14,
-    # #63878)
-    fresh_barrier_elision = true,
-    # simplify the field extractions that the pass creates, which get the debug location of
-    # the instruction they are inserted before (Julia 1.12, #55045)
-    extract_simplify = true,
-)
-
 mutable struct LateLowerGCFrame
     dialect::Dialect
     opts::PassOptions
@@ -175,8 +148,6 @@ mutable struct LateLowerGCFrame
     domtree::Union{Nothing,DomTree}
     cfg_modified::Bool
     tbaa::TBAACache
-    # which of the improvements of later Julia versions apply (`LATE_LOWER_GC_ADOPTED`)
-    adopted::typeof(LATE_LOWER_GC_ADOPTED)
 end
 
 function dominator_tree(p::LateLowerGCFrame)
@@ -282,12 +253,10 @@ function find_base_value(p::LateLowerGCFrame, S::State, @nospecialize(v::Value),
     return (cur, fld_idx)
 end
 
-# `IRBuilder<InstSimplifyFolder>` at `insert_before` (Julia 1.12; adopted for every
-# dialect), or `XInst::Create(..., insert_before)`
+# `IRBuilder<InstSimplifyFolder>` at `insert_before` (Julia 1.12, JuliaLang/julia#55045;
+# adopted for every dialect)
 function extract_value_at!(p::LateLowerGCFrame, @nospecialize(agg::Value), idxs::Vector{Int},
                            insert_before::Instruction)
-    p.adopted.extract_simplify ||
-        return LLVM.ExtractValueInst(LLVM.before(insert_before), agg, idxs)
     position_before!(p.builder, insert_before; debug=true)
     return simplify_new!(extract_value!(p.builder, agg, idxs))
 end
@@ -295,8 +264,6 @@ end
 function extract_element_at!(p::LateLowerGCFrame, @nospecialize(vec::Value), idx::Int,
                              insert_before::Instruction)
     idx = ConstantInt(LLVM.Int32Type(), idx)
-    p.adopted.extract_simplify ||
-        return LLVM.ExtractElementInst(LLVM.before(insert_before), vec, idx)
     position_before!(p.builder, insert_before; debug=true)
     return simplify_new!(extract_element!(p.builder, vec, idx))
 end
@@ -1332,11 +1299,7 @@ function scan_instruction!(p::LateLowerGCFrame, S::State, BBS::BBState,
     elseif inst isa LLVM.AllocaInst
         elt = LLVM.allocated_type(inst)
         if is_static_alloca(inst) && is_tracked_pointer_type(elt)
-            if p.adopted.root_allocas_first
-                push!(S.root_allocas, inst)
-            else
-                set_array_alloca!(S, inst, alloca_array_size(inst))
-            end
+            set_array_alloca!(S, inst, alloca_array_size(inst))
         end
     end
     return
@@ -1626,23 +1589,21 @@ function place_gc_frame_stores!(p::LateLowerGCFrame, S::State, min_color_root::I
         for safepoint in BBS.first_safepoint:-1:BBS.last_safepoint
             now_live = S.live_sets[safepoint+1]
             insert_before = S.safepoint_numbering[safepoint+1]
-            if p.adopted.slot_resets
-                # reset slots of values that died, so that the GC doesn't keep their objects
-                # alive (as from Julia 1.12 on, JuliaLang/julia#52935), as runs of adjacent
-                # slots (as from Julia 1.14 and 1.13.5 on, JuliaLang/julia#64681; 1.12
-                # resets each slot on its own)
-                dead = sort!([colors[idx+1] for idx in last_live
-                              if colors[idx+1] >= pre_assigned && !(idx in now_live)])
-                i = 1
-                while i <= length(dead)
-                    j = i + 1
-                    while j <= length(dead) && dead[j] == dead[j-1] + 1
-                        j += 1
-                    end
-                    place_gc_frame_reset!(p, dead[i] + min_color_root, j - i, gcframe,
-                                          insert_before)
-                    i = j
+            # reset slots of values that died, so that the GC doesn't keep their objects
+            # alive (as from Julia 1.12 on, JuliaLang/julia#52935), as runs of adjacent
+            # slots (as from Julia 1.14 and 1.13.5 on, JuliaLang/julia#64681; 1.12
+            # resets each slot on its own)
+            dead = sort!([colors[idx+1] for idx in last_live
+                          if colors[idx+1] >= pre_assigned && !(idx in now_live)])
+            i = 1
+            while i <= length(dead)
+                j = i + 1
+                while j <= length(dead) && dead[j] == dead[j-1] + 1
+                    j += 1
                 end
+                place_gc_frame_reset!(p, dead[i] + min_color_root, j - i, gcframe,
+                                      insert_before)
+                i = j
             end
             # store values that are live here, but haven't been stored yet
             for idx in now_live
@@ -1703,8 +1664,7 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
     f = S.f
     T_int32 = LLVM.Int32Type()
     max_color = maximum(colors; init=-1)
-    (max_color != -1 || !isempty(S.array_allocas) || !isempty(S.root_allocas) ||
-     !isempty(S.tracked_stores)) || return
+    (max_color != -1 || !isempty(S.array_allocas) || !isempty(S.tracked_stores)) || return
     builder = p.builder
     entry = first(f.blocks)
 
@@ -1717,21 +1677,19 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
     push_gcframe = call_intrinsic!(p.gc, :push_gc_frame,
                                    Value[gcframe, ConstantInt(T_int32, 0)])
 
-    if p.adopted.prologue_store_elision
-        # we don't run memsetopt after this, so remove null stores in the prologue, since
-        # the frame slots are null already
-        to_erase = nothing
-        for inst in collect(entry.instructions)
-            if to_erase !== nothing
-                erase!(to_erase)
-                to_erase = nothing
-            end
-            r = prologue_null_store(p, S, inst)
-            r === nothing && break
-            r && (to_erase = inst)
+    # we don't run memsetopt after this, so remove null stores in the prologue, since
+    # the frame slots are null already
+    to_erase = nothing
+    for inst in collect(entry.instructions)
+        if to_erase !== nothing
+            erase!(to_erase)
+            to_erase = nothing
         end
-        to_erase === nothing || erase!(to_erase)
+        r = prologue_null_store(p, S, inst)
+        r === nothing && break
+        r && (to_erase = inst)
     end
+    to_erase === nothing || erase!(to_erase)
 
     # replace allocas
     alloca_slot = GC_FRAME_HEADER_SLOTS
@@ -1781,11 +1739,6 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
         else
             LLVM.name!(slot_address, name)
         end
-    end
-    for ai in S.root_allocas
-        n = alloca_array_size(ai)
-        replace_alloca(ai)
-        alloca_slot += n
     end
     # The C++ iterates over a hash map keyed by the allocas' addresses, which roughly
     # follows the order in which they were created; this uses their order in the function.
@@ -2492,8 +2445,7 @@ end
 # The general pass, or (`declare_small_alloc=false`) the cleanup that
 # `jl-late-gc-cleanup` runs on functions it has validated.
 function late_lower_gc_frame!(f::LLVM.Function, am, opts::PassOptions;
-                              declare_small_alloc::Bool=opts.dialect.gc_declare_small_alloc,
-                              adopted=LATE_LOWER_GC_ADOPTED)
+                              declare_small_alloc::Bool=opts.dialect.gc_declare_small_alloc)
     dialect = opts.dialect
     # thunks are not lowered (Julia 1.14; adopted for every dialect)
     haskey(f.function_attributes, "thunk") &&
@@ -2503,21 +2455,20 @@ function late_lower_gc_frame!(f::LLVM.Function, am, opts::PassOptions;
         tbaa = module_facts(TBAACache, opts, mod, TBAACache)
         gc = GCCodegen(dialect, mod, builder, runtime_layout(opts); tbaa=tbaa.tags)
         p = LateLowerGCFrame(dialect, opts, mod, f, am, JuliaFunctions(mod, dialect),
-                             GCIntrinsics(), builder, gc, nothing, nothing, false, tbaa,
-                             adopted)
+                             GCIntrinsics(), builder, gc, nothing, nothing, false, tbaa)
         declare_small_alloc && get_or_declare(p.gc, :gc_small_alloc)
         p.pgcstack = get_pgcstack(dialect, f, p.fns.pgcstack_getter, p.fns.adoptthread)
         if p.pgcstack !== nothing
             drop_safepoint_memory_effects!(f)
             S = local_scan(p, f)
-            adopted.fresh_barrier_elision && elide_fresh_write_barriers!(p, f, S)
-            # without a safepoint after the first def, no roots are needed
-            needs_frame = !adopted.frame_elision ||
-                any(f.blocks) do bb
-                    BBS = bb_state(S, bb)
-                    bb == first(f.blocks) ? BBS.first_safepoint_after_first_def != -1 :
-                                            BBS.has_safepoint
-                end
+            elide_fresh_write_barriers!(p, f, S)
+            # without a safepoint after the first def, no roots are needed (Julia 1.13,
+            # JuliaLang/julia#58794; adopted for every dialect)
+            needs_frame = any(f.blocks) do bb
+                BBS = bb_state(S, bb)
+                bb == first(f.blocks) ? BBS.first_safepoint_after_first_def != -1 :
+                                        BBS.has_safepoint
+            end
             if needs_frame
                 compute_liveness!(p, S)
                 colors, pre_assigned = color_roots(S)
@@ -2536,22 +2487,14 @@ end
 const GC_RUNTIME_FACTS = (:task_gcstack, :task_ptls, :tls_safepoint, :tls_gc_state)
 
 const LATE_LOWER_GC_FRAME = define_pass("jl-late-lower-gc-frame", :function,
-                                        (f, am, opts) -> late_lower_gc_frame!(
-                                            f, am, opts;
-                                            adopted=opts.extra[keys(LATE_LOWER_GC_ADOPTED)]);
-                                        required=true,
-                                        options=(; runtime_options(GC_RUNTIME_FACTS...)...,
-                                                 map(d -> option(Bool, d; text=false),
-                                                     LATE_LOWER_GC_ADOPTED)...),
+                                        late_lower_gc_frame!; required=true,
+                                        options=runtime_options(GC_RUNTIME_FACTS...),
                                         cpp_name="LateLowerGCFrame")
 
 """
     JuliaIR.LateLowerGCPass(; ports=nothing, gc_barrier=:stock, task_gcstack=nothing,
                                  task_ptls=nothing, tls_safepoint=nothing,
-                                 tls_gc_state=nothing, slot_resets=true,
-                                 frame_elision=true, root_allocas_first=false,
-                                 prologue_store_elision=true,
-                                 fresh_barrier_elision=true, extract_simplify=true)
+                                 tls_gc_state=nothing)
 
 Julia's GC root placement (`jl-late-lower-gc-frame` in a pipeline, `LateLowerGCFrame`
 in Julia's pipelines): roots the values in Julia's tracked address spaces that are live
@@ -2563,26 +2506,6 @@ Lowering allocations and GC state transitions needs the layout of the runtime's 
 thread-local state, which is taken from the running Julia (see
 [`JuliaIR.runtime_layout`](@ref)) only for functions that need it. The `task_*` and
 `tls_*` keyword arguments give these offsets explicitly.
-
-The port applies improvements of later Julia versions to the IR of every version (see the
-documentation). Each has a keyword-only option of the port, which only exists to compare
-the port with the C++ pass of the versions without it, not for use:
-
-- `slot_resets=true`: the frame slots of values that died are reset to null at the next
-  safepoint (JuliaLang/julia#52935; Julia's C++ pass does from Julia 1.12 on);
-- `frame_elision=true`: no GC frame is created when no safepoint follows the first
-  definition that needs rooting (JuliaLang/julia#58794; from Julia 1.13 on);
-- `root_allocas_first=false`: the allocas of tracked pointers get their frame slots in the
-  order of the other rooted allocas, rather than before them (JuliaLang/julia#55767; from
-  Julia 1.12 on);
-- `prologue_store_elision=true`: the null stores to rooted allocas in the prologue are
-  removed, since frame slots start out null (JuliaLang/julia#55767; from Julia 1.12 on);
-- `fresh_barrier_elision=true`: the write barriers on an object allocated since the last
-  safepoint on every path to them are removed (JuliaLang/julia#63878; from Julia 1.14
-  on);
-- `extract_simplify=true`: the field extractions that the pass creates are simplified,
-  and get the debug location of the instruction they are inserted before
-  (JuliaLang/julia#55045; from Julia 1.12 on).
 
 See [`JuliaIR.Pass`](@ref) for `ports`, which selects this package's port or Julia's
 C++ pass.

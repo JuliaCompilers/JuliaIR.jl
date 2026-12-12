@@ -386,15 +386,6 @@ Each comparison is one of:
   accepted side's failure);
 - *different*: a finding, reported with the diff, which makes the run fail.
 
-Some improvements of later Julia versions that the ports apply to the IR of every version
-change the output on most inputs, such as LateLowerGCFrame's resets of the frame slots of
-values that died (Julia 1.12). Rather than recording these differences, the ports have an
-option that leaves each improvement out, which the differential tests turn off on the
-versions whose C++ doesn't have it, for the pass on its own and in the pipelines
-(`PORT_OPTIONS` in `run.jl`). The differential tests check the improvements against the
-C++ of the versions that have them, and the lit and unit tests check them on the other
-versions.
-
 Inputs that don't parse or verify, inputs on which the prefix pipeline fails (listed with
 the error), and, for passes that return early without them, inputs in which (after the
 prefix) nothing names what the pass works on, are counted but not compared. A pass that
@@ -426,12 +417,12 @@ The inputs are `.ll` files or directories of them:
   GC invariant violations for GCInvariantVerifier.
 
 ```
-julia +1.12 --project=test/differential test/differential/corpus.jl corpus
-julia +1.12 --project=test/differential/gpucompiler -e 'using Pkg; Pkg.instantiate()'
+julia +1.14 --project=test/differential test/differential/corpus.jl corpus
+julia +1.14 --project=test/differential/gpucompiler -e 'using Pkg; Pkg.instantiate()'
 for t in ptx gcn spirv metal native; do
-    julia +1.12 --project=test/differential/gpucompiler test/differential/gpucompiler/corpus.jl gpu $t
+    julia +1.14 --project=test/differential/gpucompiler test/differential/gpucompiler/corpus.jl gpu $t
 done
-julia +1.12 --project=test/differential test/differential/run.jl --out results \
+julia +1.14 --project=test/differential test/differential/run.jl --out results \
     julia-src/test/llvmpasses corpus gpu test/differential/inputs
 ```
 
@@ -467,8 +458,5 @@ Julia's whole pipeline is compared the same way, at each level: `julia<level=N>`
 Julia's C++ passes against the pipeline that JuliaIR rebuilds from the ports. The
 deviations recorded for the ports it runs apply to it as well (`inherits`); its own
 entries in `exceptions.toml` cover those whose rewrite differs once the whole pipeline
-ran. Two deviations that would hide everything they touch are aligned instead: modules
-without a triple get the host's (LowerPTLS's port reads the host's thread pointer where
-the C++ reaches `llvm_unreachable`), and before Julia 1.14, levels 2 and 3 compare with
-the rebuilt pipeline of Julia's C++ passes but FinalLowerGC's port (whose non-volatile
-frame `memset` lets later passes remove stores to the frame).
+ran. Modules without a triple get the host's, as LowerPTLS's port reads the host's thread
+pointer where the C++ reaches `llvm_unreachable`, which would hide everything else.
