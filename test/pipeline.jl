@@ -178,35 +178,13 @@ end
 end
 
 @testset "behaviour" begin
-    # the rebuilt pipeline does what Julia's does, with the alias analyses Julia uses
+    # with the ports, everything of Julia's is lowered (whether the rebuilt pipeline is
+    # Julia's is tested above, by its structure)
     @testset "$(nameof(f)) at level $level" for (f, types) in ((sum_loop, (Vector{Float64},)),
                                                               (boxed, (Int,))),
                                                 level in 0:3
-        # (without `optnone`, which Julia gives its `jfptr` wrappers: on Windows, Julia's
-        # C++ pipeline doesn't skip such functions when run from another PassBuilder, so
-        # it would be compared with a pipeline that does)
-        ir = replace(unoptimized_ir(f, types), " optnone" => "")
         @dispose ctx=Context(; opaque_pointers=true) begin
-            function optimized(text)
-                mod = parse(LLVM.Module, ir)
-                @dispose pb=PassBuilder() begin
-                    JuliaIR.register!(pb; ports=true)
-                    JuliaIR.alias_analyses!(pb, level)
-                    add!(pb, text)
-                    run!(pb, mod)
-                end
-                verify(mod)
-                string(mod)
-            end
-            # LateLowerGCFrame's order of GC frame slots varies between runs (it iterates
-            # over pointer-keyed containers), so a difference is retried a few times
-            julia_llvm_in_use() && @test any(1:10) do _
-                optimized(julia_element((; level))) ==
-                    optimized(JuliaIR.pipeline(; level, ports=false))
-            end
-
-            # with the ports, everything of Julia's is lowered
-            mod = parse(LLVM.Module, ir)
+            mod = parse(LLVM.Module, unoptimized_ir(f, types))
             JuliaIR.optimize!(mod; ports=true, level)
             verify(mod)
             @test !occursin(r"call [^@]*@julia\.", string(mod))

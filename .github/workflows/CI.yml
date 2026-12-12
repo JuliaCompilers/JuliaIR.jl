@@ -61,7 +61,8 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
           files: lcov.info
-      # Compare every dialect with its own C++ implementation on Linux.
+      # Run Julia's pass tests and the generated IR through the ports on Linux, and compare
+      # the ports with Julia's C++ passes on the versions they must match exactly.
       - name: Determine the fixture commit
         if: matrix.os == 'ubuntu-latest'
         id: fixtures
@@ -80,28 +81,34 @@ jobs:
           sparse-checkout: |
             test/llvmpasses
             test/testhelpers
-      - name: Install comparison dependencies
+      - name: Install test dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
           for project in test test/differential; do
             julia --project="$project" -e 'using Pkg; VERSION < v"1.12" && Pkg.develop(path=pwd()); Pkg.instantiate()'
           done
       - name: Check upstream expectations against Julia's C++ passes
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.julia.differential
         run: julia --project=test test/upstream/run.jl julia-src --reference
       - name: Check upstream expectations against the ports
         if: matrix.os == 'ubuntu-latest'
         run: julia --project=test test/upstream/run.jl julia-src
-      - name: Compare the ports with Julia's C++ passes
+      - name: Generate the IR corpus
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          julia --project=test/differential test/differential/corpus.jl corpus
-          julia --project=test/differential test/differential/run.jl --quiet --out differential julia-src/test/llvmpasses corpus test/differential/inputs
+        run: julia --project=test/differential test/differential/corpus.jl corpus
+      - name: Process the generated IR with the ported pipeline
+        if: matrix.os == 'ubuntu-latest'
+        run: julia --project=test test/compatibility/run.jl corpus
+      - name: Compare the ports with Julia's C++ passes
+        if: matrix.os == 'ubuntu-latest' && matrix.julia.differential
+        run: julia --project=test/differential test/differential/run.jl --quiet --out differential julia-src/test/llvmpasses corpus test/differential/inputs
       - uses: actions/upload-artifact@v7
         if: failure() && matrix.os == 'ubuntu-latest'
         with:
-          name: differential-${{ matrix.julia.version }}
-          path: differential
+          name: native-${{ matrix.julia.version }}
+          path: |
+            differential
+            corpus
 
   # Builds of Julia and LLVM with assertions enabled, which catch misuse of LLVM's API by the
   # ports (a failing cast<>, an IRBuilder at an invalid position, a broken invariant) that

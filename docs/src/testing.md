@@ -1,17 +1,33 @@
 # Testing
 
-CI checks two contracts for every Julia version in `test/upstream/manifest.toml`:
+The ports follow Julia's C++ passes, but apply the fixes and improvements of later Julia
+versions to the IR of every version: only differences in the IR and in the runtime it
+works with are tied to a Julia version (its dialect). On older versions, the ports'
+output therefore differs from that of Julia's own C++ passes by design. The tests are
+tiered accordingly:
+
+| Julia versions | Checks |
+| --- | --- |
+| Every version in `test/upstream/manifest.toml` | Package tests, with each dialect's expectations; Julia's own pass tests with the ports; the IR that Julia generates through the ported pipeline at every level |
+| The latest release and master (pins with `differential = true`) | In addition, exact matching with Julia's C++ passes: Julia's pass tests with the C++ passes, and the differential comparison of the ports with them |
+
+On the older versions, the ports are tested to process that version's IR correctly for
+its runtime, not to produce what its C++ passes produce. When a new minor version is
+released, `differential = true` moves from the previous release's pin to it.
+
+Each version is also tested on a newer LLVM:
 
 | Contract | Configuration | Checks |
 | --- | --- | --- |
-| The ports behave like that Julia's C++ passes | JuliaIR and Julia's C++ passes on Julia's bundled LLVM | Upstream fixtures and differential comparisons on fixtures and generated IR |
+| The ports process that Julia's IR | JuliaIR on Julia's bundled LLVM | Package tests, upstream fixtures, generated IR through all optimization levels (and the C++ comparisons, see above) |
 | The ports process that Julia's IR on a newer LLVM | The same Julia dialect, with standalone LLVM 23 | Package tests, upstream fixtures, and generated IR through all optimization levels |
 
 The `native` jobs run package tests on Linux, macOS and Windows. Linux also runs the
-C++ comparisons for every version. The `compatibility` jobs run every version on
-standalone LLVM, including library switching after JuliaIR has loaded. Released versions
-use pinned binaries and fixture commits; nightlies use the fixtures from their build
-commit. The workflow and local comparison script read the same version manifest.
+upstream fixtures and the generated IR for every version, and the C++ comparisons for the
+versions that have them. The `compatibility` jobs run every version on standalone LLVM,
+including library switching after JuliaIR has loaded. Released versions use pinned
+binaries and fixture commits; nightlies use the fixtures from their build commit. The
+workflow and local comparison script read the same version manifest.
 
 The `assert` jobs run the package tests and the generated IR through the ported pipeline
 on the nightlies that Julia builds with assertions in Julia and LLVM (juliaup's
@@ -26,7 +42,7 @@ checks (`JL_VERIFY_PASSES`) of Julia's C++ passes, which the ports don't have. T
 standalone LLVM 23 is a release build.
 
 Exact output matching is only meaningful with the same LLVM. Differences caused by
-nondeterminism or backported improvements need narrow, documented exceptions; a passing
+nondeterminism or deliberate deviations need narrow, documented exceptions; a passing
 verifier alone does not establish equivalence. On newer LLVM, upstream expectations are
 adapted for LLVM changes, and the generated-IR checks establish that the pipeline accepts
 and produces valid IR. They do not establish identical optimization or runtime behaviour.
@@ -162,6 +178,11 @@ Every file in the checkout must be in the manifest, as one of:
   pipeline, rebuilt from the ports, in `jlopt` instead of in Julia's JIT. The copy must
   run a port.
 
+On older versions, a fixture may check what the C++ of that version did before a fix
+that the ports apply to every version. If the rest of the fixture is worth running, it
+gets an override that expects the fix; otherwise it is excluded at that pin, with a
+reason that names the fix and the test that covers it instead.
+
 With the ports, RUN lines that use typed pointers (`--opaque-pointers=0`) are skipped, and
 legacy pass manager lines with opaque pointers (Julia 1.10) are translated.
 
@@ -169,9 +190,9 @@ legacy pass manager lines with opaque pointers (Julia 1.10) are translated.
 git clone --filter=blob:none --no-checkout https://github.com/JuliaLang/julia julia-src
 git -C julia-src sparse-checkout set --cone test/llvmpasses test/testhelpers
 git -C julia-src checkout <commit from the manifest>
-julia +1.12 --project=test test/upstream/run.jl julia-src            # the ports
-julia +1.12 --project=test test/upstream/run.jl julia-src --reference      # Julia's passes
-julia +1.12 --project=test test/upstream/run.jl julia-src --report   # coverage table
+julia +1.14 --project=test test/upstream/run.jl julia-src            # the ports
+julia +1.14 --project=test test/upstream/run.jl julia-src --reference      # Julia's passes
+julia +1.14 --project=test test/upstream/run.jl julia-src --report   # coverage table
 ```
 
 For a nightly build (`nightly` for master, `1.14-nightly` for the release branch),
@@ -193,8 +214,8 @@ instead of the ports, the way Julia's own tests run them: LLVM's `opt` from
 Julia's LLVM library) loads Julia's code generator library (`libjulia-codegen`) as a pass
 plugin, and every RUN line runs as written, typed pointers and the legacy pass manager
 included. It checks the harness and the pin against upstream's expectations, independently
-of the ports and of `jlopt`. A fixture's `cpp` entry in the manifest excludes it. Julia
-runs these tests on Linux only; loading the plugin is not known to work elsewhere, so the
+of the ports and of `jlopt`; CI runs it for the pins with `differential = true`. A
+fixture's `cpp` entry in the manifest excludes it. Julia runs these tests on Linux only; loading the plugin is not known to work elsewhere, so the
 package tests check this mode on Linux only.
 
 When updating a release pin, change its `commit`, `julia` and `llvm` fields, then account
@@ -334,8 +355,8 @@ the same process on the running Julia's LLVM, on many modules: for every module 
 it runs the C++ pass and the port on independent copies of the module, behind the same
 pipeline of Julia's C++ passes (a *prefix*: e.g. none, or what precedes the pass in
 Julia's pipeline), and compares the results. Since the passes process the running
-Julia's IR, each Julia version compares its own C++ passes with the ports, on IR it
-generated itself. The C++ passes are built against Julia's own LLVM (in
+Julia's IR, it compares the running Julia's own C++ passes with the ports, on IR that
+Julia generated itself. The C++ passes are built against Julia's own LLVM (in
 `libjulia-codegen`), so the differential can't compare the ports on a newer LLVM.
 
 The comparison covers printed IR, verification results, errors and optimization
@@ -421,14 +442,17 @@ shows what remains of an unexplained one after the exceptions' rewrites); `run.j
 `exceptions.toml`. On Julia 1.10 and 1.11, which have no workspaces, develop the package
 into the environment first (`Pkg.develop(path=".")`).
 
-`test/differential/all.sh WORKDIR` does all of this for every Julia version (juliaup
-the pinned releases and nightly channels from the manifest, or those given): it checks out the
+`test/differential/all.sh WORKDIR` does all of this for the latest release and master
+(their juliaup channels from the manifest, or the channels given): it checks out the
 fixtures, sets up the environments, generates the corpora and runs the comparison, one
 version at a time, and summarizes the counts in `WORKDIR/summary.txt`.
 
-CI runs the comparison for every supported Julia version in the Linux `native` jobs,
-on upstream fixtures, a fresh `code_llvm` corpus and `test/differential/inputs`.
-GPUCompiler modules are currently generated only by the local comparison script. Any unexplained difference fails the job.
+CI runs the comparison for the latest release and master (the pins with `differential =
+true`) in the Linux `native` jobs, on upstream fixtures, a fresh `code_llvm` corpus and
+`test/differential/inputs`. On older versions, `run.jl` still runs, e.g. to investigate
+a difference, but the ports' improvements make it report differences that are expected.
+GPUCompiler modules are currently generated only by the local comparison script. Any
+unexplained difference fails the job.
 
 To compare another port, add a `PassSpec` to `test/differential/passes.jl`: Julia's name
 of the pass, whether it is a module, function or loop pass, the prefixes to run it
