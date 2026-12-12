@@ -19,6 +19,24 @@
 - Breaking: `JuliaIR.runtime_layout` and `JuliaIR.runtime_fact` no longer take a module,
   which they didn't use: `runtime_layout(dialect; facts...)`,
   `runtime_layout(opts::PassOptions)` and `runtime_fact(dialect, name; facts...)`.
+- Require LLVM.jl 10.11.
+- Fixes and improvements to the ports now apply to every Julia version, not only to the
+  version that made them upstream; only differences in the IR or runtime contract stay
+  version-specific. On Julia 1.10 to 1.13 this changes, among others, how LateLowerGCFrame
+  resets dead frame slots, addresses and orders them, and elides frames without a later
+  safepoint and write barriers on fresh objects, and how AllocOpt lays out and zeroes its
+  stack memory.
+- FinalLowerGC offsets GC frame slots with the GEP index type of the frame's address
+  space, like Julia, which matters on data layouts whose index width is narrower than the
+  pointer width.
+- Follow the backports of Julia 1.13.5 and 1.14.0-beta2, among them InstSimplify at `-O0`
+  on the release-1.14 branch.
+- A precompilation workload runs the main paths of every port, which lowers the latency of
+  the first compilation.
+- With a Julia built with assertions, the rebuilt pipeline starts with the GC invariant
+  verifier and LLVM's verifier, like Julia's.
+- `jlopt` gives a module without a data layout that of its target machine, and normalizes
+  the triple of `-mtriple`, like `opt`.
 
 ## v0.1.4
 
