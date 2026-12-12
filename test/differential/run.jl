@@ -768,7 +768,7 @@ function frame_slot_byte_offsets(lines)
     m = something((match(r"^target datalayout = \"(.*)\"$", l) for l in out)..., Some(nothing))
     layout = m === nothing ? "" : m[1]
     # the stride of a GEP over pointers is their allocation size
-    stride, index_bits = @dispose ctx=Context() dl=LLVM.DataLayout(layout) begin
+    stride, index_bits = @dispose ctx=Context(; opaque_pointers=true) dl=LLVM.DataLayout(layout) begin
         LLVM.abi_size(dl, LLVM.PointerType()), LLVM.width(LLVM.index_type(dl))
     end
     frames = Dict{String,Int}()     # frame => slots, per function
