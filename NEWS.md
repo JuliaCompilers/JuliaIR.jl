@@ -1,5 +1,15 @@
 # JuliaIR.jl release notes
 
+## v0.4.0
+
+- Breaking: the options of `LateLowerGCPass` (`slot_resets`, `frame_elision`,
+  `root_allocas_first`, `prologue_store_elision`, `fresh_barrier_elision`,
+  `extract_simplify`) and `FinalLowerGCPass` (`skip_unused`, `debugloc_next`,
+  `frame_slot_bytes`) that left out the improvements of later Julia versions are removed.
+  They only served to compare the ports with the C++ passes of older Julia versions,
+  which the tests no longer do: the ports' output is compared with Julia's C++ passes on
+  the latest release and master, and tested for correctness on the older versions.
+
 ## v0.3.0
 
 - Breaking: `JuliaIR.llvm_type`, `JuliaIR.isboxed`, `JuliaIR.isghosttype` and the

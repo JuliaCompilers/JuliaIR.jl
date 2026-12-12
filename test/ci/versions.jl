@@ -14,17 +14,19 @@ function versions(manifest=joinpath(@__DIR__, "..", "upstream", "manifest.toml")
         else
             error("No Julia channel for pin $minor: $(pin["tag"])")
         end
-        (; minor, version, ref=get(pin, "commit", ""))
+        (; minor, version, ref=get(pin, "commit", ""),
+         differential=get(pin, "differential", false)::Bool)
     end
 end
 
 function ci_outputs(io)
     rows = versions()
     # All values come from the checked-in manifest; restrict them before emitting JSON.
-    for row in rows, value in row
+    for row in rows, value in (row.minor, row.version, row.ref)
         occursin(r"^[A-Za-z0-9.-]*$", value) || error("Invalid matrix value: $value")
     end
-    matrix = join(["{\"minor\":\"$(r.minor)\",\"version\":\"$(r.version)\",\"ref\":\"$(r.ref)\"}" for r in rows], ",")
+    matrix = join(["{\"minor\":\"$(r.minor)\",\"version\":\"$(r.version)\",\"ref\":\"$(r.ref)\"," *
+                   "\"differential\":$(r.differential)}" for r in rows], ",")
     println(io, "matrix=[$matrix]")
     println(io, "coverage=", last(filter(r -> !isempty(r.ref), rows)).version)
     println(io, "llvm-major=", VersionNumber(ENV["LLVM_VERSION"]).major)

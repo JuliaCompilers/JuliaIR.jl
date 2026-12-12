@@ -283,6 +283,8 @@ end
             @test isempty(row.ref)
         end
     end
+    # the ports are compared with the C++ of the latest release and master
+    @test [row.minor for row in rows if row.differential] == [row.minor for row in rows[end-1:end]]
 
     # the pin of a Julia version: its minor's, or for a newer prerelease, the newest
     # one if it follows the nightly build

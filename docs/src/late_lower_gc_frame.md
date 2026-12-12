@@ -189,11 +189,9 @@ Deliberate differences, on the IR of every Julia version:
 
 Improvements of later Julia versions that are applied to the IR of every version. They
 change only how the pass lowers, not the IR or the runtime it works with, so the port
-doesn't reproduce what the C++ pass of an older version did instead; the differential
-tests record the resulting differences for those versions
-(`test/differential/exceptions.toml`), or, for the improvements that the pass has an
-option for (see [`JuliaIR.LateLowerGCPass`](@ref)), compare those versions with the
-improvement left out:
+doesn't reproduce what the C++ pass of an older version did instead (the differential
+tests compare the port only with the C++ of the latest release and master, see
+[Testing](testing.md)):
 
 - Julia 1.12 (JuliaLang/julia#52935): the frame slots of values that died are reset to
   null at the next safepoint, so that the GC doesn't keep their objects alive (a value
