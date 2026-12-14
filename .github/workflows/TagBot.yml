@@ -10,6 +10,8 @@ on:
         default: "3"
 jobs:
   TagBot:
+    permissions:
+      contents: write
     if: github.event_name == 'workflow_dispatch' || github.actor == 'JuliaTagBot'
     # ubuntu-slim doesn't support containers, and thus won't work
     runs-on: ubuntu-latest
