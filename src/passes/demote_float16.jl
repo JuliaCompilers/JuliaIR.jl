@@ -8,9 +8,9 @@
 # every instruction with a 16-bit result type, also when that type is kept), and gives
 # the replacement the name of the original.
 
-const DEMOTED_OPCODES = (LLVM.Opcode.FNeg, LLVM.Opcode.FAdd, LLVM.Opcode.FSub,
-                         LLVM.Opcode.FMul, LLVM.Opcode.FDiv, LLVM.Opcode.FRem,
-                         LLVM.Opcode.FCmp)
+# fneg only flips the sign bit. Widening its operand can quiet a signaling NaN.
+const DEMOTED_OPCODES = (LLVM.Opcode.FAdd, LLVM.Opcode.FSub, LLVM.Opcode.FMul,
+                         LLVM.Opcode.FDiv, LLVM.Opcode.FRem, LLVM.Opcode.FCmp)
 
 # whether a type is kept (`true`) or demoted, according to the policy or to the rule of
 # the Julia version
@@ -108,9 +108,7 @@ function demote_float16!(f::LLVM.Function, am, opts::PassOptions)
                 demoted(op) || return op
                 fpext!(builder, op, float_type(op.value_type, T_float))
             end
-            new = if opcode == LLVM.Opcode.FNeg
-                fneg!(builder, args[1])
-            elseif opcode == LLVM.Opcode.FCmp
+            new = if opcode == LLVM.Opcode.FCmp
                 fcmp!(builder, inst.predicate, args[1], args[2])
             elseif opcode == LLVM.Opcode.FAdd
                 fadd!(builder, args[1], args[2])
