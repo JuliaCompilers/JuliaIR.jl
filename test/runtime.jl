@@ -18,6 +18,31 @@ facts(; kwargs...) = JuliaIR.runtime_layout(JuliaIR.Dialect(VERSION); kwargs...)
     @test LLVM.library() === caller
 end
 
+@testset "FMA probe" begin
+    Context(; opaque_pointers=true) do ctx
+        conflicting = """
+            br i1 %x, label %yes, label %no
+            yes: ret i8 1
+            no:  ret i8 0
+            """
+        for (body, expected) in (("ret i8 1", true),
+                                 ("%v = zext i1 true to i8\nret i8 %v", true),
+                                 ("%v = zext i1 false to i8\nret i8 %v", false),
+                                 ("%v = zext i1 %x to i8\nret i8 %v", nothing),
+                                 (conflicting, nothing))
+            ir = """
+                define i8 @julia_probe(i1 %x) {
+                    $body
+                }
+                define i8 @jfptr_probe() { ret i8 0 }
+                """
+            @dispose mod=parse(LLVM.Module, ir) begin
+                @test JuliaIR.probe_bool(mod) === expected
+            end
+        end
+    end
+end
+
 # Each fact of the running Julia against an independent check: what the runtime exposes,
 # or the code Julia generates for other functions than the probes. Facts without such a
 # check are compared with the values measured for x86-64 Linux (S24's research).
