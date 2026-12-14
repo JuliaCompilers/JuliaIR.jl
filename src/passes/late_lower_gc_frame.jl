@@ -1277,7 +1277,9 @@ function scan_instruction!(p::LateLowerGCFrame, S::State, BBS::BBState,
         note_operand_uses!(p, S, BBS, inst)
         maybe_track_store!(p, S, inst) &&
             (BBS.first_safepoint_after_first_def = BBS.first_safepoint)
-    elseif inst isa LLVM.RetInst
+    elseif inst isa LLVM.RetInst || inst isa LLVM.ICmpInst
+        # An allocation could reuse an unrooted operand's address before the comparison
+        # (JuliaLang/julia#65680).
         note_operand_uses!(p, S, BBS, inst)
     elseif inst isa LLVM.AddrSpaceCastInst
         if is_tracked_value(inst)
@@ -1713,7 +1715,10 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
              intrinsic_is(ii, p.intrinsics.lifetime_end)) && push!(to_delete, ii)
         end
         foreach(erase!, to_delete)
-        replace_uses!(ai, slot_address)
+        # FinalLowerGC allocates the frame on the stack but returns a generic
+        # pointer. Restore the alloca's address space for its users.
+        address = addrspacecast!(builder, slot_address, ai.value_type)
+        replace_uses!(ai, address)
         erase!(ai)
         # compute the address again in each block that uses it, like a frame index: slot
         # addresses that all live in the entry block make LLVM's MachineSinking quadratic
@@ -1721,7 +1726,7 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
         # compute every address once, in the entry block)
         slot_bb = slot_address.parent
         clones = Dict{BasicBlock,Instruction}()
-        for use in collect(LLVM.uses(slot_address))
+        for use in collect(LLVM.uses(address))
             user = LLVM.user(use)::Instruction
             bb = user isa LLVM.PHIInst ? collect(user.incoming)[use.operand_index][2] :
                  user.parent
@@ -1729,15 +1734,18 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
             clone = get!(clones, bb) do
                 clone = copy(slot_address)
                 move!(clone, LLVM.after_phis(bb))
-                LLVM.name!(clone, name)
-                clone
+                position!(builder, LLVM.after(clone))
+                local_address = addrspacecast!(builder, clone, address.value_type)
+                LLVM.name!(local_address, name)
+                local_address
             end
             user.operands[use.operand_index] = clone
         end
-        if isempty(LLVM.uses(slot_address)) && !is_used_by_metadata(slot_address)
+        if isempty(LLVM.uses(address)) && !is_used_by_metadata(address)
+            address == slot_address || erase!(address)
             erase!(slot_address)
         else
-            LLVM.name!(slot_address, name)
+            LLVM.name!(address, name)
         end
     end
     # The C++ iterates over a hash map keyed by the allocas' addresses, which roughly
@@ -2496,11 +2504,9 @@ const LATE_LOWER_GC_FRAME = define_pass("jl-late-lower-gc-frame", :function,
                                  task_ptls=nothing, tls_safepoint=nothing,
                                  tls_gc_state=nothing)
 
-Julia's GC root placement (`jl-late-lower-gc-frame` in a pipeline, `LateLowerGCFrame`
-in Julia's pipelines): roots the values in Julia's tracked address spaces that are live
-at a safepoint in a GC frame, and lowers Julia's GC intrinsics, allocations, write
-barriers and operand bundles for its runtime. See the documentation for what it does on
-each Julia version.
+Root tracked values live across safepoints in a GC frame (`jl-late-lower-gc-frame`,
+Julia's `LateLowerGCFrame`). Also lower GC intrinsics, allocations, write barriers and
+operand bundles.
 
 Lowering allocations and GC state transitions needs the layout of the runtime's task and
 thread-local state, which is taken from the running Julia (see

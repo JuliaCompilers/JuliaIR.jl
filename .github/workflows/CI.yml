@@ -418,6 +418,6 @@ jobs:
             if (comments.some(comment => comment.body?.startsWith(marker))) {
               return;
             }
-            const url = `https://juliallvm.github.io/JuliaIR.jl/previews/PR${issue_number}/`;
+            const url = `https://juliacompilers.github.io/JuliaIR.jl/previews/PR${issue_number}/`;
             await github.rest.issues.createComment({owner, repo, issue_number,
                                                    body: `${marker}\nDocumentation preview: ${url}`});

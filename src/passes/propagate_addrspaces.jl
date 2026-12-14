@@ -262,12 +262,10 @@ const PROPAGATE_ADDRSPACES = define_pass("jl-propagate-addrspaces", :function,
 """
     JuliaIR.PropagateJuliaAddrspacesPass(; ports=nothing)
 
-Make loads, stores, atomics and memory intrinsics that access memory through one of
-Julia's special address spaces use the untracked pointer the address was derived from,
-when that pointer can be recovered through address space casts, GEPs, phis and selects
-(`jl-propagate-addrspaces` in a pipeline). Run `dce` or another cleanup afterwards to
-remove the instructions that became unused. Like Julia's C++ pass, it is required, so it
-also runs on `optnone` functions.
+Recover untracked pointers for loads, stores, atomics and memory intrinsics
+(`jl-propagate-addrspaces`). Follow address space casts, GEPs, phis and selects.
+Run `dce` afterwards to remove unused instructions. This pass runs on `optnone`
+functions too.
 
 See [`JuliaIR.Pass`](@ref) for `ports`, which selects this package's port or Julia's
 C++ pass.

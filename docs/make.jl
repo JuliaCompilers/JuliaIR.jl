@@ -7,7 +7,7 @@ function main()
     makedocs(
         sitename = "JuliaIR.jl",
         # explicit, so that local builds work in a checkout without a remote
-        repo = Remotes.GitHub("JuliaLLVM", "JuliaIR.jl"),
+        repo = Remotes.GitHub("JuliaCompilers", "JuliaIR.jl"),
         authors = "Tim Besard",
         plugins = [
             CodeBlocks(; line_counter = :named),
@@ -35,7 +35,7 @@ function main()
 
     if ci
         deploydocs(
-            repo = "github.com/JuliaLLVM/JuliaIR.jl.git",
+            repo = "github.com/JuliaCompilers/JuliaIR.jl.git",
             push_preview = true
         )
     end

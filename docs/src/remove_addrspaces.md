@@ -1,24 +1,14 @@
 # RemoveJuliaAddrspaces
 
-Julia's code generator keeps GC-managed objects in pointers in special address spaces:
-tracked pointers to objects (10), pointers derived from them (11), pointers rooted by a
-caller (12) and pointers loaded from an object (13). These address spaces mean nothing to
-LLVM's back-ends, so before Julia's IR is handed to one (for a GPU, for example), Julia's
-`RemoveJuliaAddrspaces` pass turns them into pointers in address space 0. Other address
-spaces (a GPU's global or shared memory, the stack of AMDGPU) are kept. Julia also has
-`RemoveAddrspaces`, which turns every address space into 0, and which can take another
-mapping of address spaces.
+Julia uses address spaces 10 through 13 for tracked, derived, caller-rooted and
+loaded pointers. Before code generation, [`JuliaIR.RemoveJuliaAddrspacesPass`](@ref)
+(`jl-remove-addrspaces`) maps these to address space 0. GPU address spaces such as
+global, shared and private memory remain intact.
 
-`jl-remove-addrspaces` (`JuliaIR.RemoveJuliaAddrspacesPass`) and
-`jl-remove-all-addrspaces` (`JuliaIR.RemoveAddrspacesPass`) port these two passes, and
-`jlopt` runs them for Julia's names (`RemoveJuliaAddrspaces`, `RemoveAddrspaces`). Both are
-required module passes. `JuliaIR.RemoveAddrspacesPass(asmap)` takes the mapping as a
-function from an address space to another (`as -> as == 3 ? 0 : as`); in a pipeline, the
-pass always maps every address space to 0.
-
-The port uses the same rules for every Julia version from 1.10 on. It includes the
-debug-info fixes added in Julia 1.13 and the order of uses of Julia 1.14.0-beta2, as
-described below.
+[`JuliaIR.RemoveAddrspacesPass`](@ref) (`jl-remove-all-addrspaces`) maps every address
+space to 0 by default. For a custom mapping, pass a function to the constructor,
+e.g. `JuliaIR.RemoveAddrspacesPass(as -> as == 3 ? 0 : as)`. Both are required
+module passes.
 
 ## How it works
 
@@ -56,8 +46,12 @@ anything in them) taken before the pass are invalid afterwards; look them up by 
 again. The analyses of the deleted functions are removed from the pipeline's analysis
 manager.
 
-## Differences with Julia's C++ passes
+## Differences from Julia's C++ passes
 
+- A global initializer or an earlier function can refer to a block in a function
+  still to be cloned. The port keeps the original `blockaddress` until the clone's
+  blocks exist, then updates its uses. Otherwise deleting the old function can
+  replace the address with `inttoptr (i32 1 to ptr)`.
 - The bodies of functions without address-taken blocks are moved, on every Julia
   version (see above). Julia's pass of 1.14.0-beta1 and older clones them, which puts
   the uses of a value in the order of their users instead of keeping the order they had:

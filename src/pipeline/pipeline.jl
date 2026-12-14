@@ -38,15 +38,9 @@ end
 """
     JuliaIR.JuliaPipeline(; level=2, ports=nothing, options...)
 
-The optimization pipeline of the running Julia (what its `julia<level=...;...>` pipeline
-element builds), at optimization level `level` (0 to 3; other values are clamped, like
-Julia does), with Julia's passes replaced by this package's ports (`ports=true`), or named
-by their C++ names (`ports=false`, which only works on Julia's own LLVM). By default
-(`ports=nothing`), the ports are used unless the library active when the pipeline is
-constructed is Julia's LLVM (see [`JuliaIR.Pass`](@ref)). Either way, the pipeline is
-this package's recipe of the running Julia's: with `ports=false` it names Julia's C++
-passes, but it isn't Julia's own `julia<...>` pipeline element (which
-`LLVM.Interop.JuliaPipeline` gives).
+Build the running Julia's optimization pipeline at `level` (clamped to 0–3).
+Select ports or C++ passes as for [`JuliaIR.Pass`](@ref). Both choices use JuliaIR's
+recipe. To use Julia's own `julia<...>` pipeline element, use `LLVM.Interop.JuliaPipeline`.
 
 The other keyword arguments are the options of Julia's pipeline (`OptimizationOptions` in
 Julia's `src/jitlayers.h`), which Julia 1.10 has four of and later versions more:
@@ -273,11 +267,10 @@ const IRCE_WITH_CLEANUP = define_pass("jl-irce-with-cleanup", :function,
     JuliaIR.build_pipeline!(pm, p::JuliaPipeline)
     JuliaIR.build_pipeline!(pm; level=2, ports=nothing, options...)
 
-Add the passes of Julia's optimization pipeline `p` (see [`JuliaIR.JuliaPipeline`](@ref)
-for the keyword arguments) to a module pass manager or a pass builder `pm`, which needs
-this package's passes to be registered (see [`JuliaIR.register!`](@ref)). Some passes'
-options depend on the LLVM version: the pipeline is built for the current library, so
-select the library that it will run with (see `LLVM.library!`).
+Add Julia's optimization pipeline to a module pass manager or pass builder.
+Call [`JuliaIR.register!`](@ref) on the builder first. Build the pipeline with the
+library that will run it active, since pass options depend on the LLVM version.
+See [`JuliaIR.JuliaPipeline`](@ref) for keyword arguments.
 """
 function build_pipeline!(pm, p::JuliaPipeline, r::Recipe=recipe(p))
     add!(pm, "BeforeOptimization")
@@ -322,9 +315,9 @@ pipeline(; kwargs...) = pipeline(JuliaPipeline(; kwargs...))
 """
     JuliaIR.alias_analyses!(pb::PassBuilder, level)
 
-Make the passes of `pb` use the alias analyses that Julia uses at optimization level
-`level`: none of LLVM's below level 2, and LLVM's basic, scoped no-alias and type-based
-ones from level 2 on, followed by those of the target machine in both cases.
+Configure Julia's alias analyses for optimization level `level`. At level 2 or higher,
+use LLVM's basic, scoped no-alias and type-based analyses. Append the target machine's
+analyses at every level.
 """
 function alias_analyses!(pb::PassBuilder, level::Integer)
     add!(pb, AAManager()) do aam

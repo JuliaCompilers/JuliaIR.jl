@@ -1,45 +1,24 @@
 # LateLowerGCFrame
 
-Julia's `LateLowerGCFrame` pass makes the garbage collector's roots explicit. Julia's code
-generator keeps objects in tracked pointers (address space 10) and pointers derived from
-them (11 to 13), and leaves it to this pass to make sure that every object that is still
-needed at a *safepoint* (a call that may run the GC) is in a GC frame, an array of roots
-that the function pushes onto its task's GC stack. The pass
+[`JuliaIR.LateLowerGCPass`](@ref) (`jl-late-lower-gc-frame`) keeps Julia objects
+alive across *safepoints*, calls that may run the garbage collector. It records
+live roots in a GC frame, an array on the current task's GC stack.
 
-1. scans each function for the definitions and uses of tracked values and for the
-   safepoints (calls that may allocate or otherwise reach the GC), numbering every
-   tracked value, and lifting `select`s and `phi`s of derived pointers to selects and phis
-   of their base objects;
-2. computes which values are live at each safepoint, and leaves out the ones kept alive
-   by other live values (a value loaded from immutable memory of a live object, a
-   constant, an argument);
-3. colours the values that are live at the same safepoints with different frame slots;
-4. creates the frame (`julia.new_gc_frame`, `julia.push_gc_frame`, `julia.pop_gc_frame`),
-   stores the values to their slots before the safepoints they need to survive, and
-   moves allocas of tracked pointers into the frame (`julia.get_gc_frame_slot`);
-5. cleans up: lowers allocations (`julia.gc_alloc_obj` to `julia.gc_alloc_bytes` and,
-   before Julia 1.14.0-beta2, a store of the type tag; `julia.gc_alloc_memory` to the same, or
-   to a call of the runtime, followed by the initialization of the Memory's header),
-   `julia.typeof`, write barriers, jlcalls (`julia.call*`),
-   calls with a `gc-transition` bundle (switching the thread to the GC-safe state around
-   them), `julia.pointer_from_objref`, `julia.pointer_to_objref` and `julia.gc_loaded`,
-   and removes the metadata, intrinsics and operand bundles that only hold before this
-   pass.
+1. Find safepoints and number tracked values. For `select` and `phi` instructions
+   on derived pointers, construct corresponding selects and phis of base objects.
+2. Compute liveness at each safepoint. Omit values already kept alive, such as
+   arguments and immutable fields of live objects.
+3. Assign different slots to roots live at the same safepoint.
+4. Insert `julia.new_gc_frame`, `julia.push_gc_frame` and `julia.pop_gc_frame`.
+   Store roots before the safepoints they must survive. Move allocas of tracked
+   pointers into the frame. Compute each `julia.get_gc_frame_slot` address in the
+   block that needs it and cast it back to the alloca's address space when needed
+   (e.g. address space 5 on AMDGPU).
+5. Lower allocations, `julia.typeof`, write barriers, `julia.call*`, GC transitions
+   and pointer conversions. Remove obsolete metadata, intrinsics and operand bundles.
 
 [FinalLowerGC](final_lower_gc.md) then lowers the frame intrinsics and
-`julia.gc_alloc_bytes` to Julia's runtime.
-
-`jl-late-lower-gc-frame` (`JuliaIR.LateLowerGCPass`) ports the pass for the IR of
-every Julia version from 1.10 on, and `jlopt` runs it for Julia's name of the pass
-(`LateLowerGCFrame`). It is a required function pass. The code keeps the names and the
-structure of the C++ (`local_scan` for `LocalScan`, `compute_liveness!` for
-`ComputeLiveness`, `color_roots` for `ColorRoots`, `place_roots_and_update_calls!` for
-`PlaceRootsAndUpdateCalls`, `cleanup_ir!` for `CleanupIR`, ...), so that both can be read
-side by side.
-
-`jl-late-gc-cleanup` (`JuliaIR.LateGCCleanupPass`) runs the same code on functions
-without a GC frame, as GPU back-ends emit them, after checking an input contract (see
-[below](#The-GPU-cleanup:-jl-late-gc-cleanup)).
+`julia.gc_alloc_bytes` to runtime operations.
 
 ## What changes between Julia versions
 
@@ -187,12 +166,14 @@ Deliberate differences, on the IR of every Julia version:
   that of 1.12 and 1.13 reports the control-flow graph as changed whenever
   `julia.gc_alloc_bytes` is used (a hook for MMTk that does nothing in stock builds).
 
-Improvements of later Julia versions that are applied to the IR of every version. They
-change only how the pass lowers, not the IR or the runtime it works with, so the port
-doesn't reproduce what the C++ pass of an older version did instead (the differential
-tests compare the port only with the C++ of the latest release and master, see
-[Testing](testing.md)):
+The port applies these improvements to every Julia version. They preserve the
+IR and runtime contracts of older releases. See [Testing](testing.md) for how
+we compare the port with Julia's C++ pass.
 
+- Julia 1.15 (JuliaLang/julia#65680) counts pointer comparisons as uses. If
+  `x === y` is the last use of `x`, allocating `y` must keep `x` alive.
+  Otherwise the allocator could reuse its address and the comparison could
+  return true for distinct objects.
 - Julia 1.12 (JuliaLang/julia#52935): the frame slots of values that died are reset to
   null at the next safepoint, so that the GC doesn't keep their objects alive (a value
   that is no longer needed stayed in its slot until another value took it or the

@@ -19,7 +19,7 @@
 ; RUN: rm -f %t.ledger
 ; RUN: env JULIAIR_LEDGER=%t.ledger opt -passes=DemoteFloat16 -S %s -o /dev/null
 ; RUN: grep -c 'pass	jl-demote-float16	julia=' %t.ledger | FileCheck --check-prefix=COUNT %s
-; COUNT: 13
+; COUNT: 14
 
 target triple = "x86_64-unknown-linux-gnu"
 
@@ -182,13 +182,11 @@ define bfloat @b_hasbf16_false(bfloat %a, bfloat %b) #6 {
 
 ; every operation, on scalars and vectors, keeping names, flags and metadata
 ; DEMOTE-LABEL: @ops(
-; DEMOTE-NEXT: %1 = fpext half %a to float
-; DEMOTE-NEXT: %2 = fneg nnan float %1, !foo !0
-; DEMOTE-NEXT: %neg = fptrunc float %2 to half{{$}}
-; DEMOTE-NEXT: %3 = fpext half %neg to float
-; DEMOTE-NEXT: %4 = fpext half %b to float
-; DEMOTE-NEXT: %5 = fsub float %3, %4
-; DEMOTE-NEXT: %sub = fptrunc float %5 to half
+; DEMOTE-NEXT: %neg = fneg nnan half %a, !foo !0
+; DEMOTE-NEXT: %1 = fpext half %neg to float
+; DEMOTE-NEXT: %2 = fpext half %b to float
+; DEMOTE-NEXT: %3 = fsub float %1, %2
+; DEMOTE-NEXT: %sub = fptrunc float %3 to half
 ; DEMOTE: %mul = fptrunc float
 ; DEMOTE: %div = fptrunc float
 ; DEMOTE: %rem = fptrunc float
@@ -236,6 +234,15 @@ define half @others(half %a, float %f) {
   %r = call half @llvm.fma.f16(half %a, half %a, half %a)
   %c = fptrunc float %f to half
   ret half %r
+}
+
+; fneg must preserve the signaling bit of a NaN.
+; DEMOTE-LABEL: @neg_nan(
+; DEMOTE-NEXT: %neg = fneg half {{0xH7C01|[+]snan\(0x1\)}}
+; DEMOTE-NEXT: ret half %neg
+define half @neg_nan() {
+  %neg = fneg half 0xH7C01
+  ret half %neg
 }
 
 attributes #0 = { "target-features"="+avx512fp16" }

@@ -79,6 +79,9 @@ map_constant(m::AddrspaceMaterializer, @nospecialize(val::Value)) =
     map_value(val, m.vmap; type_mapper=m.remapper, materializer=m)
 
 function (m::AddrspaceMaterializer)(@nospecialize(val::Value))
+    # A global or another function can refer to a block before we clone it.
+    # Keep the original address until clone_into! supplies its replacement.
+    val isa BlockAddress && return val
     val isa ConstantExpr || return nothing
     typ = m.remapper(val.value_type)
     opcode = val.opcode
@@ -233,6 +236,11 @@ function remove_addrspaces!(mod::LLVM.Module, am, asmap)
             if any(bb -> bb.address_taken, f.blocks)
                 clone_into!(new, f; value_map=vmap, type_mapper=r, materializer=m,
                             changes=LLVM.CloneFunctionChangeType.GlobalChanges)
+                for bb in f.blocks
+                    bb.address_taken || continue
+                    addr = BlockAddress(bb)
+                    replace_uses!(addr, vmap[addr])
+                end
             else
                 # moved locals are absent from the map and keep their identity
                 flags = (; reuse_and_mutate_distinct_mds=true, ignore_missing_locals=true)
@@ -316,12 +324,9 @@ const REMOVE_ADDRSPACES =
 """
     JuliaIR.RemoveJuliaAddrspacesPass(; ports=nothing)
 
-Remove Julia's address spaces from a module (`jl-remove-addrspaces` in a pipeline):
-pointers in address spaces 10 to 13 (tracked, derived, callee-rooted and loaded
-pointers) become pointers in address space 0, while other address spaces are kept.
-Address space casts that become casts to the same address space are removed, and
-intrinsics are renamed after their new types (`llvm.memcpy.p10.p10.i64` becomes
-`llvm.memcpy.p0.p0.i64`).
+Map Julia's GC address spaces 10 through 13 to address space 0 and keep all others
+(`jl-remove-addrspaces`). Remove redundant casts and rename overloaded intrinsics
+(e.g. `llvm.memcpy.p10.p10.i64` becomes `llvm.memcpy.p0.p0.i64`).
 
 The pass recreates every global variable, alias and function of the module, and every
 identified struct type that has a body; the old struct types are renamed
