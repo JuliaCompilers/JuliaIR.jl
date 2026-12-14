@@ -166,12 +166,14 @@ Deliberate differences, on the IR of every Julia version:
   that of 1.12 and 1.13 reports the control-flow graph as changed whenever
   `julia.gc_alloc_bytes` is used (a hook for MMTk that does nothing in stock builds).
 
-Improvements of later Julia versions that are applied to the IR of every version. They
-change only how the pass lowers, not the IR or the runtime it works with, so the port
-doesn't reproduce what the C++ pass of an older version did instead (the differential
-tests compare the port only with the C++ of the latest release and master, see
-[Testing](testing.md)):
+The port applies these improvements to every Julia version. They preserve the
+IR and runtime contracts of older releases. See [Testing](testing.md) for how
+we compare the port with Julia's C++ pass.
 
+- Julia 1.15 (JuliaLang/julia#65680) counts pointer comparisons as uses. If
+  `x === y` is the last use of `x`, allocating `y` must keep `x` alive.
+  Otherwise the allocator could reuse its address and the comparison could
+  return true for distinct objects.
 - Julia 1.12 (JuliaLang/julia#52935): the frame slots of values that died are reset to
   null at the next safepoint, so that the GC doesn't keep their objects alive (a value
   that is no longer needed stayed in its slot until another value took it or the

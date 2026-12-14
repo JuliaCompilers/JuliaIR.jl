@@ -8,6 +8,8 @@
   accepts `skip_unused`, `debugloc_next` or `frame_slot_bytes`. These switches
   reproduced older C++ output. The ports now apply the fixes on all versions.
 - AllocOpt keeps stack slots live across overlapping GC preserves.
+- LateLowerGCFrame roots objects used only in pointer comparisons across safepoints
+  (JuliaLang/julia#65680).
 - On targets with a separate stack address space, AllocOpt stores generic pointers
   in `Memory` headers and casts derived pointers after computing their addresses.
   LateLowerGCFrame preserves the address space of stack roots.
