@@ -2,13 +2,17 @@
 
 ## v0.4.0
 
-- Breaking: the options of `LateLowerGCPass` (`slot_resets`, `frame_elision`,
-  `root_allocas_first`, `prologue_store_elision`, `fresh_barrier_elision`,
-  `extract_simplify`) and `FinalLowerGCPass` (`skip_unused`, `debugloc_next`,
-  `frame_slot_bytes`) that left out the improvements of later Julia versions are removed.
-  They only served to compare the ports with the C++ passes of older Julia versions,
-  which the tests no longer do: the ports' output is compared with Julia's C++ passes on
-  the latest release and master, and tested for correctness on the older versions.
+- **Breaking change.** `LateLowerGCPass` no longer accepts `slot_resets`,
+  `frame_elision`, `root_allocas_first`, `prologue_store_elision`,
+  `fresh_barrier_elision` or `extract_simplify`. `FinalLowerGCPass` no longer
+  accepts `skip_unused`, `debugloc_next` or `frame_slot_bytes`. These switches
+  reproduced older C++ output. The ports now apply the fixes on all versions.
+- AllocOpt keeps stack slots live across overlapping GC preserves.
+- On targets with a separate stack address space, AllocOpt stores generic pointers
+  in `Memory` headers and casts derived pointers after computing their addresses.
+  LateLowerGCFrame preserves the address space of stack roots.
+- DemoteFloat16 leaves `fneg` intact so negating a signaling NaN only flips its sign.
+- RemoveAddrspaces preserves references to blocks in functions cloned later.
 
 ## v0.3.0
 
