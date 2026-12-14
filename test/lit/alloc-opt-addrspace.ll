@@ -2,7 +2,7 @@
 ; 1.11's AllocOpt produced invalid IR here (a bitcast between address spaces); the port's
 ; IR is valid for every dialect.
 
-; RUN: %if julia-ge-1.11 %{ opt -passes='function(jl-alloc-opt)' -S %s | FileCheck %s %}
+; RUN: opt -passes='function(jl-alloc-opt)' -S %s | FileCheck %s
 ; RUN: %if julia-ge-1.12 %{ opt -passes='function(jl-alloc-opt)' %s | llvm-dis | FileCheck %s %}
 
 target datalayout = "e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7-ni:10:11:12:13"
@@ -31,4 +31,23 @@ define i64 @move(i64 %x) {
   call void @external(ptr %p)
   %l = load i64, ptr addrspace(11) %d, align 8
   ret i64 %l
+}
+
+; The field address is only available in %body.
+; CHECK-LABEL: @field(
+; CHECK: body:
+; CHECK: %field = getelementptr inbounds i8, ptr addrspace(5) %v, i64 8
+; CHECK: [[P:%.*]] = addrspacecast ptr addrspace(5) %field to ptr
+; CHECK: load i64, ptr [[P]]
+define i64 @field() {
+  %pgcstack = call ptr @julia.get_pgcstack()
+  %v = call noalias ptr addrspace(10) @julia.gc_alloc_obj(ptr %pgcstack, i64 16, ptr addrspace(10) @tag)
+  %d = addrspacecast ptr addrspace(10) %v to ptr addrspace(11)
+  br label %body
+
+body:
+  %field = getelementptr inbounds i8, ptr addrspace(11) %d, i64 8
+  %p = call ptr @julia.pointer_from_objref(ptr addrspace(11) %field)
+  %value = load i64, ptr %p, align 8
+  ret i64 %value
 }
