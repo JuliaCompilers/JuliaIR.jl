@@ -112,7 +112,7 @@ are experimental in Pkg, and their commands and behaviour may still change. Juli
 registered yet, so add it by URL, or develop a checkout:
 
 ```
-pkg> app add https://github.com/JuliaLLVM/JuliaIR.jl
+pkg> app add https://github.com/JuliaCompilers/JuliaIR.jl
 pkg> app develop /path/to/JuliaIR.jl
 ```
 

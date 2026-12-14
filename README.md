@@ -3,13 +3,13 @@
 [![][docs-dev-img]][docs-dev-url] [![][github-img]][github-url] [![][codecov-img]][codecov-url]
 
 [docs-dev-img]: https://img.shields.io/badge/docs-dev-blue.svg
-[docs-dev-url]: https://JuliaLLVM.github.io/JuliaIR.jl/dev
+[docs-dev-url]: https://JuliaCompilers.github.io/JuliaIR.jl/dev
 
-[github-img]: https://github.com/JuliaLLVM/JuliaIR.jl/actions/workflows/CI.yml/badge.svg?branch=main
-[github-url]: https://github.com/JuliaLLVM/JuliaIR.jl/actions/workflows/CI.yml
+[github-img]: https://github.com/JuliaCompilers/JuliaIR.jl/actions/workflows/CI.yml/badge.svg?branch=main
+[github-url]: https://github.com/JuliaCompilers/JuliaIR.jl/actions/workflows/CI.yml
 
-[codecov-img]: https://codecov.io/gh/JuliaLLVM/JuliaIR.jl/branch/main/graph/badge.svg
-[codecov-url]: https://codecov.io/gh/JuliaLLVM/JuliaIR.jl
+[codecov-img]: https://codecov.io/gh/JuliaCompilers/JuliaIR.jl/branch/main/graph/badge.svg
+[codecov-url]: https://codecov.io/gh/JuliaCompilers/JuliaIR.jl
 
 JuliaIR.jl provides Julia's LLVM passes, optimization pipeline and IR dialect on any LLVM
 library, not only the one Julia bundles. It ports Julia's C++ passes to Julia using
