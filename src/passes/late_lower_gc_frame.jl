@@ -1310,7 +1310,9 @@ function scan_instruction!(p::LateLowerGCFrame, S::State, BBS::BBState,
         note_operand_uses!(p, S, BBS, inst)
         maybe_track_store!(p, S, inst) &&
             (BBS.first_safepoint_after_first_def = BBS.first_safepoint)
-    elseif inst isa LLVM.RetInst
+    elseif inst isa LLVM.RetInst || inst isa LLVM.ICmpInst
+        # An allocation could reuse an unrooted operand's address before the comparison
+        # (JuliaLang/julia#65680).
         note_operand_uses!(p, S, BBS, inst)
     elseif inst isa LLVM.AddrSpaceCastInst
         if is_tracked_value(inst)
