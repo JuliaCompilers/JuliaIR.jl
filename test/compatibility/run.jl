@@ -6,6 +6,7 @@
 module CompatibilityHarness
 
 using JuliaIR, LLVM, LLVM.IR, LLVM.Passes
+include("layout.jl")
 
 function input_files(paths)
     files = String[]
@@ -50,7 +51,7 @@ function check_pipeline(ir::String, level::Int)
     @dispose ctx=Context(; opaque_pointers=true) mod=parse(LLVM.Module, ir) begin
         # Parsing with another LLVM can upgrade the layout. Keep the ABI used by Julia
         # when it generated the module, as an IR consumer such as GPUCompiler must do.
-        mod.datalayout = layout
+        mod.datalayout = explicit_host_layout(layout)
         verify(mod)
         JuliaIR.optimize!(mod; ports=true, level)
         verify(mod)
