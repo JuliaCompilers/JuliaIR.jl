@@ -562,22 +562,23 @@ end
 probe_have_fma32() = Core.Intrinsics.have_fma(Float32)
 probe_have_fma64() = Core.Intrinsics.have_fma(Float64)
 
-# the constant that a function without arguments returns, once optimized by Julia's
-# pipeline
-function probe_constant(probe, what)
-    with_probe_ir(probe, Tuple{}, what) do mod
-        values = Set{Int}()
-        # (not its wrappers, like `jfptr_*`)
-        for f in mod.functions, bb in f.blocks, inst in bb.instructions
-            startswith(LLVM.name(f), "julia_") || continue
+# Julia returns Bool as i8. At -O0 CPUFeatures can fold the query but leave
+# the zero extension of the i1 result in place.
+function probe_bool(mod::LLVM.Module)
+    result = nothing
+    for f in mod.functions
+        startswith(LLVM.name(f), "julia_") || continue  # skip the jfptr wrapper
+        for bb in f.blocks, inst in bb.instructions
             inst isa LLVM.RetInst || continue
             val = only(inst.operands)
+            val isa LLVM.ZExtInst && (val = only(val.operands))
             val isa LLVM.ConstantInt || return nothing
-            push!(values, convert(Int, val))
+            value = convert(Bool, val)
+            result === nothing || result == value || return nothing
+            result = value
         end
-        length(values) == 1 || return nothing
-        return only(values)
     end
+    return result
 end
 
 # Up to Julia 1.13, the C++ pass decides whether a function without `target-features`
@@ -585,9 +586,9 @@ end
 # export. Only two answers of it matter, which the pass gives for the code that Julia
 # generates for `Core.Intrinsics.have_fma`.
 function run_probe(::Val{:jit_fma})
-    f32 = probe_constant(probe_have_fma32, "`Core.Intrinsics.have_fma(Float32)`")
-    f64 = probe_constant(probe_have_fma64, "`Core.Intrinsics.have_fma(Float64)`")
-    return (; jit_fma_f32=f32 != 0, jit_fma_f64=f64 != 0)
+    f32 = with_probe_ir(probe_bool, probe_have_fma32, Tuple{}, "`Core.Intrinsics.have_fma(Float32)`")
+    f64 = with_probe_ir(probe_bool, probe_have_fma64, Tuple{}, "`Core.Intrinsics.have_fma(Float64)`")
+    return (; jit_fma_f32=f32, jit_fma_f64=f64)
 end
 
 # Up to Julia 1.11, the C++ DemoteFloat16 decides whether a function without
