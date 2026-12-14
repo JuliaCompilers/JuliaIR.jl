@@ -1,23 +1,25 @@
 # Julia's optimization pipeline
 
-Julia optimizes the code it generates with a pipeline of LLVM's passes and its own,
-built by `buildPipeline` in Julia's `src/pipeline.cpp` and available to `opt` as the
-pipeline element `julia<level=N;...>`. JuliaIR rebuilds this pipeline for each Julia
-version, with the ports of Julia's passes in place of the C++ ones, or with the C++ ones
-(by default, the C++ passes on Julia's LLVM and the ports on other libraries, as for the
-pass constructors, see [`JuliaIR.Pass`](@ref)):
+[`JuliaIR.optimize!`](@ref) runs the optimization pipeline for the running Julia.
+It follows `buildPipeline` in Julia's `src/pipeline.cpp`. Like [`JuliaIR.Pass`](@ref),
+it uses Julia's C++ passes on Julia's LLVM and the ports on other libraries.
 
-```julia
-using JuliaIR, LLVM
+```@example
+using JuliaIR, LLVM, LLVM.IR, LLVM.Passes
 
-JuliaIR.optimize!(mod; level=2)                  # optimize a module like Julia does
-JuliaIR.pipeline(; level=3, ports=true)          # the pipeline, as text
-JuliaIR.build_pipeline!(pb; level=2)             # add it to a PassBuilder
-JuliaIR.pipeline(; level=2, ports=false)         # with Julia's C++ passes
+Context(; opaque_pointers=true) do ctx
+    ir = "define i32 @sum() { %s = add i32 1, 2 ret i32 %s }"
+    @dispose mod=parse(LLVM.Module, ir) begin
+        JuliaIR.optimize!(mod; level=2, ports=true)
+        string(mod)
+    end
+end
 ```
 
-`jlopt` replaces `julia` and `julia<...>` elements of its pipeline by the rebuilt pipeline,
-so the upstream fixtures that run Julia's pipeline test the ports.
+Use `JuliaIR.pipeline(; level=3, ports=true)` to inspect the pipeline text. To
+append the pipeline to a pass builder `pb`, call `JuliaIR.register!(pb)` and
+`JuliaIR.build_pipeline!(pb; level=2)` with the same `ports` setting.
+`jlopt` expands `julia` and `julia<...>` using the ports.
 
 ## Options
 
@@ -38,20 +40,18 @@ The level is clamped to 0–3, like Julia does.
 
 ## Alias analyses
 
-The pipeline text doesn't say which alias analyses the passes use. Julia uses LLVM's
-basic, scoped no-alias and type-based alias analyses from level 2 on, and the target
-machine's at every level; `JuliaIR.alias_analyses!(pb, level)` sets up the same, and
-`JuliaIR.optimize!` uses it. A pass builder without it (as in `opt` and `jlopt`) uses
-LLVM's default alias analyses at every level.
+[`JuliaIR.optimize!`](@ref) calls `JuliaIR.alias_analyses!(pb, level)` to use the
+target machine's alias analyses at every level. At level 2 and above it also uses
+LLVM's basic, scoped no-alias and type-based analyses. Pipeline text cannot specify
+these choices. Both `opt` and `jlopt` use LLVM's defaults at every level.
 
 ## Target
 
-From Julia 1.14 on, Julia's JIT gives CPUFeatures the target machine it compiles for,
-whereas `opt -passes=julia` gives it none (so a function without a `target-cpu` is taken
-to be for the generic CPU). `JuliaIR.optimize!(mod, tm)` does the former (with the port:
-Julia's C++ pass, with `ports=false`, can't be given a target machine); the pipeline's
-text does the latter, except that in `jlopt`, `-mcpu` and `-mattr` also set the target of
-CPUFeatures (see [CPUFeatures](cpu_features.md)).
+Since Julia 1.14 the JIT passes its target machine to [CPUFeatures](cpu_features.md).
+Use `JuliaIR.optimize!(mod, tm; ports=true)` to do the same. The C++ pass registered
+by Julia's pipeline parser cannot accept a target machine. With `opt -passes=julia`,
+functions without a `target-cpu` use the generic CPU. In `jlopt`, `-mcpu` and
+`-mattr` also configure CPUFeatures.
 
 ## Assert builds
 

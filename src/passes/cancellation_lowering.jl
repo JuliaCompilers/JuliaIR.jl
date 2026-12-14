@@ -493,13 +493,10 @@ const CANCELLATION_LOWERING =
                                      reset_ctx_eh=nothing, reset_ctx_mctx=nothing,
                                      setjmp=nothing)
 
-Lower the cancellation points (`julia.cancellation_point()` calls, from
-`Base.@cancel_check`) that Julia 1.15 and later emit into reset regions
-(`jl-cancellation-lowering` in a pipeline, `CancellationLowering` in Julia's pipeline):
-at a point, the function publishes a stack buffer in its task, filled by `setjmp`, to
-which the runtime can jump back to deliver a cancellation; the pass closes the region
-again before every operation such a jump could tear, and before returning. See the
-documentation for the details.
+Lower `julia.cancellation_point()` to reset regions (`jl-cancellation-lowering`,
+Julia 1.15 and later). Each region publishes a stack buffer initialized by `setjmp`.
+The runtime can jump back to it until the pass closes the region before a return or
+an operation that cannot safely be interrupted.
 
 Julia releases up to 1.14 don't have cancellation points, so for their IR the pass does
 nothing. Like Julia's pass, it also runs on `optnone` functions.

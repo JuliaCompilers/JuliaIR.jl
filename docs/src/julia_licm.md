@@ -1,12 +1,11 @@
 # JuliaLICM
 
-LLVM's loop-invariant code motion doesn't know the intrinsics of Julia's GC: it won't
-move a call it can't prove free of side effects, and it can't know that an object that
-never leaves a loop could be allocated once. Julia's `JuliaLICM` pass moves these out of
-loops itself. `jl-licm` (`JuliaIR.JuliaLICMPass`) ports it for the IR of every Julia
-version from 1.10 on, and `jlopt` runs it for Julia's name of the pass (`JuliaLICM`). It
-is a loop pass (for `loop(...)` and `loop-mssa(...)` pipelines), not required: like the
-C++, it skips `optnone` functions.
+JuliaLICM moves GC operations across loop boundaries. For example, it can allocate
+an object once if no reference to it escapes an iteration. LLVM's general LICM pass
+lacks the information to do this.
+
+Use [`JuliaIR.JuliaLICMPass`](@ref) or `jl-licm` inside `loop(...)` or
+`loop-mssa(...)`. The pass skips `optnone` functions.
 
 ## What is moved
 

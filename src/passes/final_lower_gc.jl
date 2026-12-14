@@ -448,10 +448,9 @@ const FINAL_LOWER_GC_FUNCTION = define_pass("jl-final-lower-gc", :function,
     JuliaIR.FinalLowerGCPass(; ports=nothing, kind=:auto, skip_unused=true,
                                debugloc_next=false, frame_slot_bytes=true)
 
-Julia's final GC lowering (`jl-final-lower-gc` in a pipeline, `FinalLowerGC` in Julia's
-pipelines): lowers the GC frame intrinsics that LateLowerGCFrame emits, allocations,
-root queuing and safepoints to code for Julia's runtime, and from Julia 1.14 on also the
-write barriers. See the documentation for what it does on each Julia version.
+Lower GC frames, allocations, root queuing and safepoints to Julia runtime code
+(`jl-final-lower-gc`, Julia's `FinalLowerGC`). Since Julia 1.14 this also lowers
+write barriers.
 
 The pass is both a module pass and a function pass; `kind` selects one (`:module`,
 `:function`), by default the one of the running Julia's pipeline (a module pass on Julia
@@ -460,9 +459,8 @@ The pass is both a module pass and a function pass; `kind` selects one (`:module
 Allocations of a constant size are lowered to the pool of their size class in the running
 Julia's GC (see [`JuliaIR.gc_pool_class`](@ref)).
 
-The port applies improvements of later Julia versions to the IR of every version (see the
-documentation). Each has a keyword-only option of the port, which only exists to compare
-the port with the C++ pass of the versions without it, not for use:
+The port applies these fixes to every Julia version. Change the defaults only
+to compare the port with older C++ passes.
 
 - `skip_unused=true`: the functions of a module in which no GC intrinsic has a use are
   skipped, so that the runtime functions aren't declared (JuliaLang/julia#57380; from

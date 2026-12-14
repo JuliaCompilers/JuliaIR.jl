@@ -1,44 +1,30 @@
 # Runtime facts
 
-Some of Julia's passes lower the IR to code that works with Julia's runtime directly: they
-load the thread-local state from the current task, or set up exception handlers. To do
-so, they need facts that the IR doesn't spell out: the offsets of fields in the runtime's
-task and thread-local state, the size of an exception handler (which contains the C
-library's `jmp_buf`), the name of the runtime's `setjmp`, and where the runtime keeps
-the current task's GC stack in thread-local storage. Julia's C++ passes compile these
-facts in from Julia's headers, or read them from the process they run in.
+Lowering a call to Julia's runtime can require information missing from the IR.
+For example, LowerPTLS needs the offset of the thread-local state in the current
+task. The ports query the running Julia for such facts. Target properties still
+come from the module. Its triple determines whether `setjmp` takes a `savemask`
+argument.
 
-JuliaIR.jl processes the IR of the Julia version it runs on, so the ports take these
-facts from the running Julia. Like the C++ passes, they use them whatever target the
-module is for: IR for targets without Julia's runtime, like GPUs, doesn't need them.
-What the C++ passes take from the module stays a property of the module: whether `setjmp`
-takes a `savemask` argument, for instance, follows the module's triple (none on Windows),
-not the running Julia. A pass reads the facts through [`JuliaIR.runtime_layout`](@ref):
-
-```julia
-rt = JuliaIR.runtime_layout(dialect)
-rt.task_ptls      # 168 on Julia 1.12 on a 64-bit machine
-rt.handler_size   # 264 on Julia 1.12 on x86-64 Linux
+```@example
+using JuliaIR
+rt = JuliaIR.runtime_layout(JuliaIR.Dialect(VERSION))
+(rt.task_ptls, rt.handler_size)
 ```
 
 ## Where the facts come from
 
-A fact is looked up when a pass reads it, so IR that doesn't need it (e.g. a function
-without exception handlers) is processed without:
+[`JuliaIR.runtime_layout`](@ref) resolves each fact on first use. A GPU module
+without runtime operations needs no runtime queries.
 
-1. A pass option of the same name gives the fact explicitly, e.g.
-   `jl-lower-exc-handlers<handler-size=264;setjmp=__sigsetjmp>` or
-   `jl-lower-ptls<tls-offset=-8>` (see [`JuliaIR.option`](@ref) for how options are
-   written, e.g. addresses). Any value given is used, also `task-ptls=0`; an option
-   that isn't given is `nothing` (the keyword arguments of the passes' constructors
-   take `nothing` too).
-   Alignments (`handler_align`, `reset_ctx_align`) must be positive powers of two.
-2. Otherwise, the fact is read from the running Julia, whose IR the passes process.
-3. When the running Julia doesn't have the fact (e.g. the reset context of cancellation
-   points before Julia 1.15) or it can't be read, the pass throws a
-   [`JuliaIR.RuntimeError`](@ref) that names the fact and the option that gives it. So
-   does `JuliaIR.runtime_layout` for a fact of another Julia version's dialect that isn't
-   given explicitly.
+1. An explicit pass option takes precedence, including zero. For example, use
+   `jl-lower-ptls<tls-offset=-8>` or
+   `jl-lower-exc-handlers<handler-size=264;setjmp=__sigsetjmp>`.
+   Pass constructors use `nothing` for unspecified options. Alignments must be
+   positive powers of two. See [`JuliaIR.option`](@ref) for the syntax.
+2. Otherwise, JuliaIR queries the running Julia for its own dialect.
+3. If the fact is unavailable or belongs to another dialect,
+   [`JuliaIR.RuntimeError`](@ref) names the missing fact and its override.
 
 ## How they are read
 
@@ -61,30 +47,20 @@ read the first time a pass needs it, once per process:
 | `task_world_age` | the field of the current task that `Core._call_in_world` sets to the world it calls in |
 | `cfunction_cache`, `cfuncdata_size` | the code Julia generates for a `@cfunction` (Julia 1.12 and later): the arguments of its call of `jl_get_abi_converter` |
 
-The generated code is the text that `code_llvm` prints for a small function, parsed
-into a context of Julia's own LLVM library, whose IR it is, also when the passes run with
-another library (which is then selected again). If that code doesn't have the expected
-shape, reading the fact throws a `RuntimeError` that shows it.
+For code probes, JuliaIR parses the output of `code_llvm` in a context belonging
+to Julia's LLVM, then restores the caller's library. If the IR has an unexpected
+shape, a `RuntimeError` shows the offending code.
 
-FinalLowerGC also needs the pool that an allocation of a given size comes from, which the
-runtime computes (`jl_gc_classify_pools`) rather than stores. It is not a field of
-`RuntimeFacts`: [`JuliaIR.gc_pool_class`](@ref) asks the running Julia for each size, with
-the same rules (only for the running Julia's dialect, once per process; see
-[FinalLowerGC](final_lower_gc.md#Pool-size-classes)).
+FinalLowerGC calls [`JuliaIR.gc_pool_class`](@ref) to query `jl_gc_classify_pools`
+for each allocation size. See [pool size classes](final_lower_gc.md#Pool-size-classes).
+Tests compare facts with independent observations where possible and with reference
+values for each Julia version on x86-64 Linux.
 
-The package tests compare every fact with an independent check where one exists (the
-runtime's `jl_get_ptls_states`, the C library's `setjmp`, the pool offsets Julia emits for
-an allocation against `jl_gc_classify_pools`, ...), and with the values measured on
-x86-64 Linux at each Julia version.
-
-`tls_offset`, `pgcstack_getter` and `pgcstack_key` are properties of the process rather
-than of the Julia version: the offset depends on where the runtime library was loaded
-(-1 where code can't read the thread-local variable directly, as on macOS and Windows),
-and the getter and key are addresses in the process. Code that embeds them, like
-[LowerPTLS](lower_ptls.md)'s JIT mode, only works in the process that compiled it. Like
-every fact, they are read when a pass first needs them, and never stored in the
-precompiled package (the precompilation workload reads some, and forgets them before the
-package image is written).
+The runtime library's load address affects `tls_offset`. A value of -1 disables direct
+access, as on macOS and Windows. Both `pgcstack_getter` and `pgcstack_key` are process
+addresses. Code that embeds these values, such as [LowerPTLS](lower_ptls.md) in JIT
+mode, works only in the compiling process. JuliaIR clears cached facts before writing
+the package image.
 
 ## The JIT's target
 

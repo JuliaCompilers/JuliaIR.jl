@@ -1,7 +1,7 @@
 # FinalLowerGC
 
-Julia's `FinalLowerGC` pass runs after [LateLowerGCFrame](late_lower_gc_frame.md) and
-lowers what that pass leaves behind to code for Julia's runtime:
+After [LateLowerGCFrame](late_lower_gc_frame.md), [`JuliaIR.FinalLowerGCPass`](@ref)
+(`jl-final-lower-gc`) replaces the remaining GC intrinsics with runtime operations.
 
 | Intrinsic | Lowered to |
 |-----------|------------|
@@ -14,12 +14,10 @@ lowers what that pass leaves behind to code for Julia's runtime:
 | `julia.safepoint(page)` | a volatile load of the safepoint page, which the runtime protects to stop the thread |
 | `julia.object_write_barrier`, `julia.field_write_barrier.*` (Julia 1.14 and later) | the write barrier: a check of the parent's and the children's GC bits, and a call of `julia.queue_gc_root` on the slow path |
 
-`jl-final-lower-gc` (`JuliaIR.FinalLowerGCPass`) ports the pass for the IR of every Julia
-version from 1.10 on, and `jlopt` runs it for Julia's name of the pass (`FinalLowerGC`). It
-is a required pass, so it also runs on `optnone` functions. Like Julia's, it only lowers
-functions with a GC stack: a `julia.get_pgcstack` or `julia.get_pgcstack_or_new` call
-in the entry block, or from Julia 1.13 on an argument with the `gcstack` attribute.
-Other functions keep their intrinsics.
+The pass runs even on `optnone` functions. It requires a GC stack, either a call
+to `julia.get_pgcstack` or `julia.get_pgcstack_or_new` in the entry block or,
+since Julia 1.13, an argument with the `gcstack` attribute. Functions without a GC
+stack keep their intrinsics.
 
 ## A module pass and a function pass
 

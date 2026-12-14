@@ -2561,20 +2561,17 @@ const LATE_LOWER_GC_FRAME = define_pass("jl-late-lower-gc-frame", :function,
                                  prologue_store_elision=true,
                                  fresh_barrier_elision=true, extract_simplify=true)
 
-Julia's GC root placement (`jl-late-lower-gc-frame` in a pipeline, `LateLowerGCFrame`
-in Julia's pipelines): roots the values in Julia's tracked address spaces that are live
-at a safepoint in a GC frame, and lowers Julia's GC intrinsics, allocations, write
-barriers and operand bundles for its runtime. See the documentation for what it does on
-each Julia version.
+Root tracked values live across safepoints in a GC frame (`jl-late-lower-gc-frame`,
+Julia's `LateLowerGCFrame`). Also lower GC intrinsics, allocations, write barriers and
+operand bundles.
 
 Lowering allocations and GC state transitions needs the layout of the runtime's task and
 thread-local state, which is taken from the running Julia (see
 [`JuliaIR.runtime_layout`](@ref)) only for functions that need it. The `task_*` and
 `tls_*` keyword arguments give these offsets explicitly.
 
-The port applies improvements of later Julia versions to the IR of every version (see the
-documentation). Each has a keyword-only option of the port, which only exists to compare
-the port with the C++ pass of the versions without it, not for use:
+The port applies these fixes to every Julia version. Change the defaults only
+to compare the port with older C++ passes.
 
 - `slot_resets=true`: the frame slots of values that died are reset to null at the next
   safepoint (JuliaLang/julia#52935; Julia's C++ pass does from Julia 1.12 on);

@@ -324,12 +324,9 @@ const REMOVE_ADDRSPACES =
 """
     JuliaIR.RemoveJuliaAddrspacesPass(; ports=nothing)
 
-Remove Julia's address spaces from a module (`jl-remove-addrspaces` in a pipeline):
-pointers in address spaces 10 to 13 (tracked, derived, callee-rooted and loaded
-pointers) become pointers in address space 0, while other address spaces are kept.
-Address space casts that become casts to the same address space are removed, and
-intrinsics are renamed after their new types (`llvm.memcpy.p10.p10.i64` becomes
-`llvm.memcpy.p0.p0.i64`).
+Map Julia's GC address spaces 10 through 13 to address space 0 and keep all others
+(`jl-remove-addrspaces`). Remove redundant casts and rename overloaded intrinsics
+(e.g. `llvm.memcpy.p10.p10.i64` becomes `llvm.memcpy.p0.p0.i64`).
 
 The pass recreates every global variable, alias and function of the module, and every
 identified struct type that has a body; the old struct types are renamed

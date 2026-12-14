@@ -527,37 +527,29 @@ use_ports(ports::Union{Nothing,Bool}, lib::LLVM.Library=LLVM.library()) =
 """
     JuliaIR.Pass
 
-One of Julia's passes, as returned by the pass constructors of this package (e.g.
-[`JuliaIR.AllocOptPass`](@ref)): either this package's port or Julia's C++ pass, with
-options. `string(pass)` is its pipeline text (e.g. `jl-gc-invariant-verifier<strong>` or
-`GCInvariantVerifier<strong>`). `add!(pm, pass)` adds it to a pipeline, nested in pass
-managers of its kind where needed (e.g. `function(...)` for a function pass added to a
-module pass manager), and `run!(pass, mod)` runs it on its own.
+A Julia pass with its options and implementation (Julia or C++). Construct one with
+e.g. [`JuliaIR.AllocOptPass`](@ref). Use `run!(pass, mod)` to run it once, `add!(pm, pass)`
+to add it to a pipeline with the appropriate pass managers, and `string(pass)` to get
+its pipeline text.
 
-The constructors take a keyword argument `ports` that selects the implementation:
+Construct the pass in the library that will run it. The constructor chooses the
+implementation once, even if the active library later changes.
 
-- `nothing` (the default): Julia's C++ pass if the current library (`LLVM.library()`) is
-  Julia's own LLVM, which is the only one that has Julia's C++ passes, and this package's
-  port otherwise. The choice is made by the library active when the pass is constructed,
-  and the pass keeps it, also in another library's scope: construct it with the library
-  selected that will run it. ([`JuliaIR.register!`](@ref) decides by the library of its
-  pass builder instead.)
-- `true`: the port, which needs to be registered with the pass builder that runs it (see
-  [`JuliaIR.register!`](@ref)).
-- `false`: Julia's C++ pass, which only works with Julia's LLVM.
+- `ports=nothing` (default) selects Julia's C++ pass on Julia's LLVM and the port elsewhere.
+- `ports=true` selects the port.
+- `ports=false` requires Julia's C++ pass and Julia's LLVM.
 
-The options are those of the port; a C++ pass only takes the options that Julia's
-pipeline parser supports (`strong` of GCInvariantVerifier, `imaging` of LowerPTLS,
-`external` of MultiVersioning). Selecting a C++ pass that the running Julia doesn't have
-(e.g. CombineMulAdd on Julia 1.12) is an error, as are passes that only this package has
-(e.g. [`JuliaIR.LateGCCleanupPass`](@ref)) with `ports=false`.
+When building a pipeline, register the ports with [`JuliaIR.register!`](@ref) on
+the pass builder. On Julia's LLVM, pass `ports=true` to both the constructor and
+`JuliaIR.register!`. Running a single pass with `run!` handles registration for you.
 
-Options that can't be written in a pipeline (keyword-only options, like the target of
-CPUFeatures, or the address space mapping of `RemoveAddrspacesPass(asmap)`) are part of
-the registration of the port instead: such a pass can't be added to a pipeline with
-`add!`, but it can be run with `run!`, or registered on its own with
-`LLVM.register!(pb, pass)` (in place of registering all passes with
-`JuliaIR.register!(pb)`) and then added as `string(pass)`.
+The C++ parser accepts only `strong` for GCInvariantVerifier, `imaging` for LowerPTLS
+and `external` for MultiVersioning. Requesting a missing C++ pass is an error
+(e.g. CombineMulAdd on Julia 1.12 or [`JuliaIR.LateGCCleanupPass`](@ref)).
+
+Keyword-only options such as a target machine or a custom address space mapping
+require a separate registration. Use `run!(pass, mod)`, or register just that pass
+with `LLVM.register!(pb, pass)` and add it as `string(pass)`.
 """
 struct Pass
     def::PassDefinition
@@ -754,12 +746,11 @@ end
     JuliaIR.register!(pb::PassBuilder; ports=nothing, fp16=:auto, bf16=:auto,
                       gc_barrier=:stock, options=Dict())
 
-Register this package's passes with `pb`, for use by name (see
-[`JuliaIR.build_pipeline!`](@ref)). These are the ports of Julia's passes if `ports`
-selects them (by default, if `pb.library` is another library than Julia's LLVM, whatever
-the current library; see [`JuliaIR.Pass`](@ref)), and always the passes that only this
-package has and the pipeline marker passes. The policy keywords supply defaults for
-passes that do not specify them; see [`JuliaIR.Dialect`](@ref).
+Register passes by name with `pb`. By default, register the Julia ports on libraries
+other than Julia's LLVM. Use `ports=true` to register them on Julia's LLVM too.
+This choice depends on `pb.library`, regardless of the active library. Always register
+pipeline markers and passes unique to JuliaIR. The policy keywords set defaults for
+individual passes (see [`JuliaIR.Dialect`](@ref)).
 
 `options` maps pass names to default constructor keywords, e.g.
 `Dict("jl-cpu-features" => (; target_cpu="haswell"))`.
