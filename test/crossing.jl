@@ -1,12 +1,7 @@
-# IR that crosses from Julia's LLVM to the library that LLVM.jl uses, in bitcode: a newer
-# LLVM upgrades the data layout of older modules when it reads them, and from LLVM 18 on
-# gives x86's i128 an alignment of 16, which Julia 1.10 and 1.11 lay out with 8. The ports
-# expect the data layout that Julia's code generator used; whoever carries the IR across
-# (GPUCompiler) has to restore it. In a context of Julia's own LLVM, the test writes a
-# module with Julia's lowering of a corpus of types and what that LLVM knows about their
-# layout; it then reads the module in a context of the current library, and checks that
-# the layout is Julia's once the data layout is restored, and that it would not be without
-# restoring it.
+# Carry Julia types and layout queries to the selected library as bitcode.
+# Check both LLVM's layout queries and the constants folded by the optimizer.
+# On x86 LLVM 18+ upgrades old bitcode to 16-byte i128 alignment, and some
+# builds also default to it when parsing the original data layout string.
 
 using LLVM, LLVM.IR, LLVM.Passes, InteractiveUtils
 
@@ -144,7 +139,7 @@ end
         # with the data layout restored, Julia's layout, in the layout queries and as the
         # optimizer folds it after the ports
         mod = parse(LLVM.Module, info.bitcode)
-        mod.datalayout = info.datalayout
+        mod.datalayout = explicit_host_layout(info.datalayout)
         dl = mod.datalayout
         for (i, t) in enumerate(types)
             ty = only(mod.functions["type_$i"].function_type.parameters)

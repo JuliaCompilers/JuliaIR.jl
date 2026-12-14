@@ -4,6 +4,7 @@ using LLVM: LLVM
 
 # lit, and the predicates that tests share (e.g. `julia_llvm_in_use`)
 include("litsetup.jl")
+include("compatibility/layout.jl")
 
 # the tests that run entirely in this process, with the current library
 const IN_PROCESS_TESTS = ["dialect.jl", "irutils.jl", "gc.jl", "registration.jl",
