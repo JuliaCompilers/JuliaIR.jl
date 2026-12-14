@@ -12,11 +12,10 @@
 """
     JuliaIR.LowerPTLSError(message)
 
-LowerPTLS can't lower a module: a getter is used other than as the called function of a
-`call` (e.g. by an `invoke` or as a value), a symbol it needs to declare exists with an
-incompatible definition, a `julia.get_pgcstack_or_new` call doesn't dominate the returns
-whose GC state it has to restore, or the thread pointer of the target can't be read. The
-module is left unchanged.
+LowerPTLS cannot lower the module and leaves it unchanged. Causes include an indirect
+use or `invoke` of a getter, a conflicting symbol definition, an inaccessible thread
+pointer or a `julia.get_pgcstack_or_new` call that does not dominate a return where
+the pass must restore GC state.
 """
 struct LowerPTLSError <: Exception
     message::String
@@ -482,11 +481,10 @@ const LOWER_PTLS = define_pass("jl-lower-ptls", :module,
 """
     JuliaIR.LowerPTLSPass(; ports=nothing, imaging=false, tls_getters=false, facts...)
 
-Julia's lowering of the GC stack getters (`jl-lower-ptls` in a pipeline, `LowerPTLSPass`
-in Julia's pipelines): calls of `julia.get_pgcstack` and `julia.get_pgcstack_or_new`
-become the code that finds the current task's GC stack, and C-callable functions (those
-that call `julia.get_pgcstack_or_new`) adopt foreign threads and switch the GC state (on
-entry, and back at the returns unless the function returns tracked pointers).
+Lower calls to `julia.get_pgcstack` and `julia.get_pgcstack_or_new` to accesses to
+the current task's GC stack (`jl-lower-ptls`, Julia's `LowerPTLSPass`). The latter
+also adopts foreign threads and switches GC state on entry. It restores the state
+on return unless the function returns tracked pointers.
 
 In JIT mode (the default), the code reads the GC stack through the thread pointer, at the
 running process's `jl_tls_offset`, or calls the runtime's getter (at its address in the

@@ -48,26 +48,24 @@ exit:
   unreachable
 }
 
-; Two preserves of the same allocation in one block. Like the C++, the walk from a preserve
-; stops at the blocks that the walk from another one marked already: %tok1 comes first in
-; the allocation's use list, and its walk marks %top, so the walk from %tok2 marks nothing.
-; %exit, which only %tok2 reaches without an end, then has no invisible uses, and the
-; lifetime ends there.
+; Both preserves start in %top. Only %tok2 keeps the allocation live on the
+; way to %exit, even if the dominator walk for %tok1 visited %top first.
 ; CHECK-LABEL: @two_preserves(
 ; CHECK: L2:
 ; CHECK-NEXT: call void @llvm.lifetime.end.p0({{(i64 8, )?}}ptr %v)
 ; CHECK-NEXT: call void @safepoint()
 ; CHECK: exit:
-; CHECK-NEXT: call void @llvm.lifetime.end.p0({{(i64 8, )?}}ptr %v)
-; CHECK-NEXT: call void @safepoint()
-define void @two_preserves(i64 %x, i1 %cond) {
+; CHECK-NOT: @llvm.lifetime.end
+; CHECK: call void @safepoint()
+; CHECK-NOT: @llvm.lifetime.end
+; CHECK: load i64, ptr %v
+define i64 @two_preserves(i64 %x, i1 %cond) {
 top:
   %pgcstack = call ptr @julia.get_pgcstack()
   %v = call noalias ptr addrspace(10) @julia.gc_alloc_obj(ptr %pgcstack, i64 8, ptr addrspace(10) @tag)
   %d = addrspacecast ptr addrspace(10) %v to ptr addrspace(11)
   store i64 %x, ptr addrspace(11) %d, align 8
   %p = call ptr @julia.pointer_from_objref(ptr addrspace(11) %d)
-  call void @external(ptr %p)
   %tok2 = call token (...) @llvm.julia.gc_preserve_begin(ptr addrspace(10) %v)
   %tok1 = call token (...) @llvm.julia.gc_preserve_begin(ptr addrspace(10) %v)
   br label %L1
@@ -77,10 +75,11 @@ L1:
 L2:
   call void @llvm.julia.gc_preserve_end(token %tok2)
   call void @safepoint()
-  ret void
+  ret i64 1
 exit:
   call void @safepoint()
-  unreachable
+  %value = load i64, ptr %p, align 8
+  ret i64 %value
 }
 
 ; The lifetime ends at the first safepoint after the last use, and from Julia 1.15 on,

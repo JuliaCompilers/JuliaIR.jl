@@ -45,12 +45,9 @@ const COMBINE_MULADD = define_pass("jl-combine-muladd", :function, combine_mulad
 """
     JuliaIR.CombineMulAddPass(; ports=nothing)
 
-Allow the back-end to fuse a multiplication and the addition or subtraction it feeds into
-a multiply-add (`jl-combine-muladd` in a pipeline): when an `fadd` or `fsub` has the
-`contract` fast-math flag and one of its operands is an `fmul` without other uses, that
-`fmul` is marked `contract` too (if both operands qualify, only the first). Julia 1.12
-removed the pass, so it does nothing for the IR of Julia 1.12 and later. Like Julia's C++
-pass, it is skipped on `optnone` functions.
+Allow fusion of a multiply with an addition or subtraction (`jl-combine-muladd`).
+For an `fadd` or `fsub` marked `contract`, mark the first single-use `fmul` operand
+`contract` too. Skip `optnone` functions. This pass does nothing on Julia 1.12 and later.
 
 See [`JuliaIR.Pass`](@ref) for `ports`, which selects this package's port or Julia's
 C++ pass.

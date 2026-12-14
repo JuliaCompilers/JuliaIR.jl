@@ -98,7 +98,7 @@ end
     if LLVM.version() < v"17"
         @dispose ctx=Context(; opaque_pointers=false) begin
             # a box doesn't need to be rebuilt to check its layout
-            dl = LLVM.DataLayout(host_datalayout())
+            dl = LLVM.DataLayout(explicit_host_layout(host_datalayout()))
             @test isempty(JuliaIR.check_layout(Any, dl))
             if Base.libllvm_version < v"17"
                 @test isempty(JuliaIR.check_layout(LoweringCorpus.WithRef, dl))
@@ -170,21 +170,23 @@ end
 # layout: identical for the running Julia's own, and known to differ for GPU targets
 # (pinned here; see docs/src/type_lowering.md).
 @testset "layout" begin
+    # Pin both i128 alignments. LLVMGPU backports llvm/llvm-project#214518,
+    # so even two builds of LLVM 23 can have different defaults.
     gpu_datalayouts = (
         nvptx = "e-i64:64-i128:128-v16:16-v32:32-n16:32:64",
         amdgpu = "e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-" *
-                 "i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-" *
+                 "i64:64-i128:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-" *
                  "v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1",
-        air = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-" *
+        air = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-i128:64-f32:32:32-" *
               "f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64-v96:128:128-" *
               "v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32",
-        spirv = "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-" *
+        spirv = "e-i64:64-i128:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-" *
                 "v512:512-v1024:1024-G1",
     )
     C = LoweringCorpus
     layout_types = filter(T -> T isa DataType && isconcretetype(T), TYPES)
     @dispose ctx=Context(; opaque_pointers=true) begin
-        dl = LLVM.DataLayout(host_datalayout())
+        dl = LLVM.DataLayout(explicit_host_layout(host_datalayout()))
         for T in layout_types
             @test isempty(JuliaIR.check_layout(T, dl))
         end
@@ -195,8 +197,8 @@ end
             diverging(dl) = Set(string(T) for T in layout_types
                                 if !isempty(JuliaIR.check_layout(T, LLVM.DataLayout(dl))))
             # Julia aligns `Int128` (and primitives of 16 bytes or more) to 16 bytes on
-            # x86-64 from 1.12 on, and always on AArch64; NVPTX does too, the other GPU
-            # targets don't
+            # x86-64 from 1.12 on, and always on AArch64. Only the NVPTX fixture
+            # uses that alignment.
             int128 = ["Int128", "UInt128", string(C.I128), string(C.WithUnion2),
                       string(C.P128), string(C.P256)]
             julia_int128_16 = Base.datatype_alignment(Int128) == 16

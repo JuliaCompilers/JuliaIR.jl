@@ -78,10 +78,9 @@ end
 """
     JuliaIR.deserves_stack(T)::Bool
 
-Whether Julia's code generator keeps values of type `T` unboxed, passing arguments and
-returning results of that type by value (or by reference to a stack copy) rather than as
-boxed objects: concrete immutable types that are singletons or can be stored inline. A
-port of `deserves_stack` in Julia's src/codegen.cpp.
+Return whether Julia passes and returns `T` unboxed, by value or by reference to a
+stack copy. This covers concrete immutable types that are singletons or can be stored
+inline. See `deserves_stack` in Julia's `src/codegen.cpp`.
 """
 function deserves_stack(@nospecialize(T))
     is_concrete_immutable(T, DIALECT) || return false
@@ -154,12 +153,9 @@ Base.show(io::IO, d::LayoutDivergence) =
 """
     JuliaIR.check_layout(T, dl::LLVM.DataLayout)::Vector{JuliaIR.LayoutDivergence}
 
-Compare the layout the running Julia uses for values of type `T` with the layout that the
-data layout `dl` gives the LLVM type `T` is lowered to (`convert(LLVMType, T)` of
-`LLVM.Interop`, in the active context), and return the differences: the size, allocation
-size and alignment of `T`, and the offset of every field that occupies memory, with the
-size and alignment of the field's value (recursively for inline fields). An empty result
-means that code generated for `dl` addresses values of type `T` like Julia does.
+Compare Julia's layout of `T` with that of `convert(LLVMType, T)` under `dl` in the
+active context. Report differences in size, allocation size, alignment and field
+offsets. Check inline fields recursively and skip fields that occupy no storage.
 
 Julia's code generator maps field byte offsets onto LLVM type elements. A divergence
 can therefore make field accesses or array strides incorrect unless the consumer adapts

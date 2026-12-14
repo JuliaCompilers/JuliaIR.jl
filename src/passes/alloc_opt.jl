@@ -272,9 +272,8 @@ function insert_lifetime!(opt::AllocOpt, ptr::Value, size::Integer, orig::Instru
         end
     end
 
-    # blocks with invisible uses between `gc_preserve_begin` and `gc_preserve_end`: walk the
-    # dominator tree from each begin, until a block dominated by an end. Like the C++, a walk
-    # also stops at a block that the walk from an earlier begin marked.
+    # Walk each preserve region independently. Two begins can dominate the same
+    # block but have different ends, so their subtrees can differ below it.
     extra_use = Set{BasicBlock}()
     dominated = DomTreeNode[]
     dt = domtree(opt)
@@ -285,13 +284,8 @@ function insert_lifetime!(opt::AllocOpt, ptr::Value, size::Integer, orig::Instru
         while !isempty(dominated)
             node = pop!(dominated)
             bb = node.block
-            bb in extra_use && continue
-            ended = any(preserve.users) do user
-                end_bb = user.parent
-                end_node = dt[end_bb]
-                end_bb == bb || (end_node !== nothing && dominates(dt, end_node, node))
-            end
-            ended && continue
+            # The end itself already counts as a use. It dominates this subtree.
+            any(user -> user.parent == bb, preserve.users) && continue
             add!(bb)
             push!(extra_use, bb)
             append!(dominated, node.children)
@@ -587,6 +581,9 @@ function move_to_stack!(opt::AllocOpt, orig::Instruction, sz::Int, has_ref::Bool
         store!(builder, orig.arguments[4], length_field; align=ptralign)
         data = inbounds_gep!(builder, T_int8, buff,
                              [ConstantInt(T_int64, genericmemory_inline_data_offset(ptrsize))])
+        # The header holds a generic pointer, even on targets with narrower
+        # stack pointers (e.g. AMDGPU).
+        data = addrspacecast!(builder, data, opt.T_pjlvalue)
         if forward_memory_data!(opt, orig, data)
             position_at!(opt, orig)
             ptr_field = inbounds_gep!(builder, T_int8, buff,
@@ -627,7 +624,9 @@ function move_to_stack!(opt::AllocOpt, orig::Instruction, sz::Int, has_ref::Bool
         elseif user isa CallInst
             callee = user.called_operand
             if callee == opt.fns.pointer_from_objref
-                position_at!(opt, prolog)
+                # Only the alloca itself is available in the prologue. A GEP
+                # into it may depend on values defined in the body.
+                position_at!(opt, new_i == buff ? prolog : user)
                 cast = addrspacecast!(builder, new_i,
                                       user.called_function.function_type.return_type)
                 replace_uses!(user, cast)

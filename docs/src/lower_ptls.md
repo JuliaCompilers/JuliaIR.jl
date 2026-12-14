@@ -1,32 +1,25 @@
 # LowerPTLS
 
-Julia's code generator doesn't know how the code it emits will find the current task's
-GC stack: it calls `julia.get_pgcstack()`, or `julia.get_pgcstack_or_new()` in a function
-that C code may call from a thread Julia doesn't know yet (a `@cfunction`). Julia's
-`LowerPTLS` pass replaces these calls with the code that finds the GC stack:
+[`JuliaIR.LowerPTLSPass`](@ref) (`jl-lower-ptls`) replaces `julia.get_pgcstack()`
+with code to find the current task's GC stack. Functions callable from C use
+`julia.get_pgcstack_or_new()` so they can also adopt a foreign thread. The source
+of the GC stack depends on the function and compilation mode.
 
-- in a function that receives the GC stack as an argument (the `swiftself` argument up to
-  Julia 1.12, the `"gcstack"` one from 1.13 on), that argument;
-- in *JIT mode* (the default) up to Julia 1.14, code that only works in the process that
-  compiled it:
-  - where the runtime keeps the GC stack in ELF TLS at a known offset from the thread
-    pointer (`jl_tls_offset`, not -1), a read of the thread pointer with inline assembly
-    and a load at that offset; from Julia 1.14 on also on AArch64 macOS, where the offset
-    is that of the GC stack's pthread key in the array that `tpidrro_el0` points to, and
-    never on other Darwin targets;
-  - otherwise a call of the runtime's getter: at its address in the process up to Julia
-    1.13 (with the key of the thread-local variable as argument on Darwin), through the
-    symbol `jl_get_pgcstack_resolved` from Julia 1.14 on;
-- in *imaging mode*, for the system image and package images, code that loads the getter
-  (and, where the runtime uses ELF TLS, the TLS offset) from variables of the image that
-  the loader fills in: `jl_pgcstack_func_slot`, `jl_pgcstack_key_slot` (Darwin) and
-  `jl_tls_offset` (`jl_image_tls_offset` from Julia 1.14 on). Where JIT code would read
-  the thread pointer, the code reads it when the loader found an offset (one that is
-  not 0, or from 1.14 on not -1: on RISC-V, 0 is a valid offset) and calls the getter
-  otherwise;
-- from Julia 1.15 on, in JIT mode as in imaging mode, except that the variables are the
-  runtime's: JIT code declares them, and links to them (JuliaLang/julia#64648), so it no
-  longer depends on the process that compiled it.
+- **Argument.** Use the `swiftself` argument through Julia 1.12 or the argument
+  with the `gcstack` attribute since Julia 1.13.
+- **JIT through Julia 1.14.** For ELF TLS with a known offset (`jl_tls_offset`
+  other than -1), read the thread pointer and load at that offset. Julia 1.14
+  also loads directly on AArch64 macOS, using the pthread key to index the array
+  at `tpidrro_el0`. Other targets call the runtime getter. Through Julia 1.13
+  the call embeds its address and, on Darwin, passes the TLS key. Julia 1.14
+  uses the symbol `jl_get_pgcstack_resolved`.
+- **System and package images.** The loader fills in `jl_pgcstack_func_slot`,
+  `jl_pgcstack_key_slot` (Darwin) and `jl_tls_offset` (renamed `jl_image_tls_offset`
+  in Julia 1.14). Where direct access is possible, use the offset if available
+  and fall back to the getter otherwise. The missing offset changed from 0 to -1
+  in Julia 1.14 because 0 is valid on RISC-V.
+- **JIT since Julia 1.15.** Use the imaging strategy and link to variables in the
+  runtime (JuliaLang/julia#64648). The code can run in another process.
 
 For `julia.get_pgcstack_or_new`, the code then checks whether the thread has a GC stack
 (the branch weights make it likely), and if not, calls the runtime to adopt the thread
@@ -38,11 +31,8 @@ adopted thread (followed by a safepoint from 1.12 on). None of this happens for 
 whose result is unused (it is removed) or in a function that receives the GC stack as an
 argument.
 
-`jl-lower-ptls` (`JuliaIR.LowerPTLSPass`) ports the pass for the IR of every Julia
-version from 1.10 on, and `jlopt` runs it for Julia's name of the pass (`LowerPTLSPass`,
-`LowerPTLSPass<imaging>`, `LowerPTLSPass<no-imaging>`). It is a required module pass. The
-code keeps the names and the structure of the C++ (`fix_pgcstack_use!`,
-`emit_pgcstack_tp!`, `set_pgcstack_attrs!`).
+`jlopt` also accepts `LowerPTLSPass`, `LowerPTLSPass<imaging>` and
+`LowerPTLSPass<no-imaging>`.
 
 ## Options and runtime facts
 
