@@ -79,6 +79,9 @@ map_constant(m::AddrspaceMaterializer, @nospecialize(val::Value)) =
     map_value(val, m.vmap; type_mapper=m.remapper, materializer=m)
 
 function (m::AddrspaceMaterializer)(@nospecialize(val::Value))
+    # A global or another function can refer to a block before we clone it.
+    # Keep the original address until clone_into! supplies its replacement.
+    val isa BlockAddress && return val
     val isa ConstantExpr || return nothing
     typ = m.remapper(val.value_type)
     opcode = val.opcode
@@ -233,6 +236,11 @@ function remove_addrspaces!(mod::LLVM.Module, am, asmap)
             if any(bb -> bb.address_taken, f.blocks)
                 clone_into!(new, f; value_map=vmap, type_mapper=r, materializer=m,
                             changes=LLVM.CloneFunctionChangeType.GlobalChanges)
+                for bb in f.blocks
+                    bb.address_taken || continue
+                    addr = BlockAddress(bb)
+                    replace_uses!(addr, vmap[addr])
+                end
             else
                 # moved locals are absent from the map and keep their identity
                 flags = (; reuse_and_mutate_distinct_mds=true, ignore_missing_locals=true)
