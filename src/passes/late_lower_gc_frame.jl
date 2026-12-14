@@ -1713,7 +1713,10 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
              intrinsic_is(ii, p.intrinsics.lifetime_end)) && push!(to_delete, ii)
         end
         foreach(erase!, to_delete)
-        replace_uses!(ai, slot_address)
+        # FinalLowerGC allocates the frame on the stack but returns a generic
+        # pointer. Restore the alloca's address space for its users.
+        address = addrspacecast!(builder, slot_address, ai.value_type)
+        replace_uses!(ai, address)
         erase!(ai)
         # compute the address again in each block that uses it, like a frame index: slot
         # addresses that all live in the entry block make LLVM's MachineSinking quadratic
@@ -1721,7 +1724,7 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
         # compute every address once, in the entry block)
         slot_bb = slot_address.parent
         clones = Dict{BasicBlock,Instruction}()
-        for use in collect(LLVM.uses(slot_address))
+        for use in collect(LLVM.uses(address))
             user = LLVM.user(use)::Instruction
             bb = user isa LLVM.PHIInst ? collect(user.incoming)[use.operand_index][2] :
                  user.parent
@@ -1729,15 +1732,18 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
             clone = get!(clones, bb) do
                 clone = copy(slot_address)
                 move!(clone, LLVM.after_phis(bb))
-                LLVM.name!(clone, name)
-                clone
+                position!(builder, LLVM.after(clone))
+                local_address = addrspacecast!(builder, clone, address.value_type)
+                LLVM.name!(local_address, name)
+                local_address
             end
             user.operands[use.operand_index] = clone
         end
-        if isempty(LLVM.uses(slot_address)) && !is_used_by_metadata(slot_address)
+        if isempty(LLVM.uses(address)) && !is_used_by_metadata(address)
+            address == slot_address || erase!(address)
             erase!(slot_address)
         else
-            LLVM.name!(slot_address, name)
+            LLVM.name!(address, name)
         end
     end
     # The C++ iterates over a hash map keyed by the allocas' addresses, which roughly
