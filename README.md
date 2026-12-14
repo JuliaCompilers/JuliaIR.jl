@@ -3,13 +3,13 @@
 [![][docs-dev-img]][docs-dev-url] [![][github-img]][github-url] [![][codecov-img]][codecov-url]
 
 [docs-dev-img]: https://img.shields.io/badge/docs-dev-blue.svg
-[docs-dev-url]: https://JuliaLLVM.github.io/JuliaIR.jl/dev
+[docs-dev-url]: https://JuliaCompilers.github.io/JuliaIR.jl/dev
 
-[github-img]: https://github.com/JuliaLLVM/JuliaIR.jl/actions/workflows/CI.yml/badge.svg?branch=main
-[github-url]: https://github.com/JuliaLLVM/JuliaIR.jl/actions/workflows/CI.yml
+[github-img]: https://github.com/JuliaCompilers/JuliaIR.jl/actions/workflows/CI.yml/badge.svg?branch=main
+[github-url]: https://github.com/JuliaCompilers/JuliaIR.jl/actions/workflows/CI.yml
 
-[codecov-img]: https://codecov.io/gh/JuliaLLVM/JuliaIR.jl/branch/main/graph/badge.svg
-[codecov-url]: https://codecov.io/gh/JuliaLLVM/JuliaIR.jl
+[codecov-img]: https://codecov.io/gh/JuliaCompilers/JuliaIR.jl/branch/main/graph/badge.svg
+[codecov-url]: https://codecov.io/gh/JuliaCompilers/JuliaIR.jl
 
 JuliaIR.jl lets you optimize Julia-generated LLVM IR with a different version of LLVM.
 For example, [GPUCompiler.jl#1122](https://github.com/JuliaGPU/GPUCompiler.jl/pull/1122)
@@ -61,6 +61,6 @@ The ports require opaque pointers and support the running Julia's IR and stock G
 (Julia 1.10–1.15, LLVM.jl 10.11 or later). Fixes can apply to older Julia versions
 even when their C++ passes still have the bug.
 
-See the [manual](https://JuliaLLVM.github.io/JuliaIR.jl/dev/) for the list of passes,
-[testing and `jlopt`](https://JuliaLLVM.github.io/JuliaIR.jl/dev/testing/) for the
+See the [manual](https://JuliaCompilers.github.io/JuliaIR.jl/dev/) for the list of passes,
+[testing and `jlopt`](https://JuliaCompilers.github.io/JuliaIR.jl/dev/testing/) for the
 command-line driver, and [NEWS](NEWS.md) for release notes.
