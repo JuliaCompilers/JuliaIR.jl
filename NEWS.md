@@ -1,5 +1,18 @@
 # JuliaIR.jl release notes
 
+## v0.3.1
+
+- Keep stack slots live across overlapping GC preserves and keep objects alive
+  until their last pointer comparison (JuliaLang/julia#65680).
+- On targets with a separate stack address space, store generic pointers in
+  `Memory` headers, cast derived pointers where their addresses are available,
+  and preserve the address space of stack roots.
+- Leave `fneg` at its original precision so negating a signaling NaN only flips
+  its sign.
+- Preserve forward `blockaddress` references when removing address spaces.
+- Fix precompilation with coverage on Julia 1.10 when the FMA probe returns a
+  zero-extended boolean.
+
 ## v0.3.0
 
 - Breaking: `JuliaIR.llvm_type`, `JuliaIR.isboxed`, `JuliaIR.isghosttype` and the
