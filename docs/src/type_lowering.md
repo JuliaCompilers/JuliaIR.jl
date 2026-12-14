@@ -1,45 +1,31 @@
 # Type lowering
 
-When Julia compiles a function, its code generator decides for every Julia type which
-LLVM type represents values of it: `Int64` becomes `i64`, a struct of an `Int8` and an
-`Int64` becomes `{ i8, i64 }`, a mutable struct becomes a pointer to a heap-allocated
-object (`ptr addrspace(10)`, a "boxed" value), and a type without data like `Nothing`
-becomes `void`. Code that works with the IR Julia generates, like GPUCompiler's argument
-handling and kernel state, has to build the same types.
+GPUCompiler needs the same LLVM types as Julia's code generator when it builds
+kernel arguments. LLVM.jl's `LLVM.Interop` asks Julia to lower the type and rebuilds
+the result in the active context, even when it belongs to another LLVM library.
 
-LLVM.jl's `LLVM.Interop` lowers Julia types the way Julia's code generator does:
-`convert(LLVMType, T)` gives the LLVM type of values of type `T` in the active context
-(boxed types are an error unless `allow_boxed=true`), `LLVM.Interop.isboxed(T)` whether
-`T` is lowered to a box, and `LLVM.Interop.isghosttype(T)` whether it is lowered to
-`void`. They work in a context of any LLVM library, such as a standalone build of a newer
-LLVM: Julia's code generator lowers the type with Julia's LLVM, and the result is rebuilt
-in the active context. In a context with typed pointers (as Julia 1.10 and 1.11 create by
-default), the pointers of a lowered type can only be rebuilt if Julia's LLVM uses typed
-pointers as well (LLVM 16 or older).
+```@example
+using LLVM, LLVM.IR, LLVM.Interop
 
-```julia
-using LLVM, LLVM.Interop
-@dispose ctx=Context(; opaque_pointers=true) begin
-    convert(LLVMType, Tuple{Int8,Int64})               # { i8, i64 }
-    convert(LLVMType, Vector{Int}; allow_boxed=true)   # ptr addrspace(10)
+Context(; opaque_pointers=true) do ctx
+    pair = convert(LLVMType, Tuple{Int8,Int64})
+    box = convert(LLVMType, Vector{Int}; allow_boxed=true)
+    (string(pair), string(box))
 end
-LLVM.Interop.isboxed(Vector{Int})                      # true
-LLVM.Interop.isghosttype(Nothing)                      # true
 ```
 
-JuliaIR adds what LLVM.jl doesn't have: how Julia's calling convention passes values of
-a type, and whether LLVM lays out the lowered types like Julia under a given data layout.
-The functions are not exported:
+Boxed types require `allow_boxed=true`. Use `LLVM.Interop.isboxed(T)` to check
+whether Julia boxes `T` and `LLVM.Interop.isghosttype(T)` to check whether it lowers
+to `void`. Rebuilding a pointer in a typed-pointer context requires a Julia that
+also uses typed pointers (LLVM 16 or older).
 
-- [`JuliaIR.deserves_argbox(T)`](@ref JuliaIR.deserves_argbox),
-  [`deserves_retbox`](@ref JuliaIR.deserves_retbox),
-  [`deserves_stack`](@ref JuliaIR.deserves_stack) and
-  [`deserves_sret(T, llvmT)`](@ref JuliaIR.deserves_sret): how functions that Julia compiles
-  receive arguments and return values of type `T`, ported from Julia's
-  `src/codegen.cpp`. This differs from `isboxed`: a struct with a reference field that can
-  be left undefined is lowered unboxed, but passed boxed.
-- [`JuliaIR.check_layout(T, dl)`](@ref JuliaIR.check_layout): a diagnostic that compares
-  Julia's layout of `T` with the layout of its LLVM type under a data layout (below).
+JuliaIR adds two sets of queries.
+
+- [`JuliaIR.deserves_argbox`](@ref), [`JuliaIR.deserves_retbox`](@ref),
+  [`JuliaIR.deserves_stack`](@ref) and [`JuliaIR.deserves_sret`](@ref) describe
+  Julia's calling convention. A struct with a potentially undefined reference
+  field can lower to an unboxed type but still pass as a box.
+- [`JuliaIR.check_layout`](@ref) compares LLVM's layout with Julia's.
 
 ## How Julia lowers types
 
@@ -95,28 +81,33 @@ primitive types (their size rounded up to a power of two, capped at `MAX_ALIGN`;
 4-byte alignment of 8-byte types on 32-bit x86 doesn't affect a 32-byte type) and on
 `MAX_ALIGN` being at most 32 bytes, which holds on every platform and version.
 
-## Layouts and data layouts
+## Moving IR between libraries
 
-The LLVM types only describe values correctly if LLVM lays them out like Julia: Julia's
-code generator addresses fields by their byte offsets, which it maps onto the LLVM type's
-elements. The tests check this agreement for a corpus of types under the running Julia's
-data layout. [`JuliaIR.check_layout(T, dl)`](@ref JuliaIR.check_layout) reports
-differences in size, allocation size (the stride of arrays),
-alignment, field offsets and pointer sizes, as
-[`JuliaIR.LayoutDivergence`](@ref)s.
+Julia addresses fields by byte offset. After reading bitcode, check that the target
+still lays out each type as the producer expected. [`JuliaIR.check_layout(T, dl)`](@ref JuliaIR.check_layout)
+reports differences in size, array stride, alignment, field offsets and pointer sizes
+as [`JuliaIR.LayoutDivergence`](@ref)s.
 
-For the GPU data layouts in the tests, some types diverge. Consumers must account for these differences when accessing memory:
+Restoring the original layout string may be insufficient. For example, consider
+this type on x86-64.
 
-- NVPTX aligns 128-bit integers to 16 bytes, which Julia only does from 1.12 on (on
-  x86-64): before, `Int128` and structs containing it diverge
-  (`struct S; a::Int8; b::Int128; end` is 24 bytes in Julia and 32 in LLVM).
-- AMDGPU, Metal (AIR) and SPIR-V align them to 8 bytes, so from Julia 1.12 on, `Int128`,
-  primitive types of 16 bytes or more, and structs containing them diverge (the same `S`
-  is 32 bytes in Julia and 24 in LLVM).
-- AMDGPU's pointers in address spaces 3 (local) and 5 (private) are 4 bytes, while
-  Julia's `Core.LLVMPtr` has the host's pointer size (8 bytes on 64-bit hosts):
-  `Core.LLVMPtr{T,3}` and structs containing such pointers diverge, even where padding
-  keeps the struct's size and field offsets the same.
+```julia
+struct Wide
+    a::Int8
+    b::Int128
+end
+```
+
+Julia 1.10 places `b` at byte 8 and uses 24 bytes for `Wide`. LLVMGPU can interpret
+the same implicit `i128` alignment as 16 bytes, moving `b` to byte 16 and increasing
+the size to 32 bytes. When preserving the host ABI, make the source alignment
+explicit (`i128:64` here). Julia 1.12 and later use 16-byte alignment on x86-64.
+
+For GPU code use the target ABI. The test fixtures specify `i128:128` for NVPTX and
+`i128:64` for the AMDGPU, Metal and SPIR-V examples. AMDGPU also uses 32-bit
+pointers in local and private memory (address spaces 3 and 5). A `Core.LLVMPtr`
+on a 64-bit host occupies 8 bytes. Padding can hide the difference in a struct's
+total size while the pointer field itself still has the wrong width.
 
 ## Testing
 

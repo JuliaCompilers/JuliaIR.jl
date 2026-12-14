@@ -1,19 +1,13 @@
 # CancellationLowering
 
-From version 1.15 on, Julia can cancel a running task at a *cancellation point*:
-`Base.@cancel_check`, which the code generator emits as a call
-`julia.cancellation_point()`. Julia's
-`CancellationLowering` pass turns these calls into *reset regions*. At a point, the
-function fills a buffer on its stack, a `jl_reset_ctx_t`, and publishes it in its task's
-`reset_ctx` field; while it is published, the runtime may deliver a cancellation (or a
-preemption) by jumping back to the point. Everything the function does while the region
-is open must therefore be safe to abandon and redo, and the pass closes the region
-(`reset_ctx = NULL`) before anything that isn't.
+Since Julia 1.15, `Base.@cancel_check` emits a call to `julia.cancellation_point()`.
+[`JuliaIR.CancellationLoweringPass`](@ref) (`jl-cancellation-lowering`) turns each
+call into a *reset region*. On earlier Julia versions the pass does nothing.
 
-`jl-cancellation-lowering` (`JuliaIR.CancellationLoweringPass`) ports the pass, and
-`jlopt` runs it for Julia's name (`CancellationLowering`). It is a required function pass,
-like Julia's. No Julia release has the pass: for the IR of Julia 1.10 to 1.14, which has
-no cancellation points, it does nothing.
+The function saves its state in a stack buffer (`jl_reset_ctx_t`) and publishes
+the buffer in the current task's `reset_ctx` field. The runtime can jump back to
+that point to deliver a cancellation or preemption. The pass clears `reset_ctx`
+before any operation that the runtime cannot safely abandon and repeat.
 
 ## What the pass does
 

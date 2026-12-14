@@ -2502,11 +2502,9 @@ const LATE_LOWER_GC_FRAME = define_pass("jl-late-lower-gc-frame", :function,
                                  task_ptls=nothing, tls_safepoint=nothing,
                                  tls_gc_state=nothing)
 
-Julia's GC root placement (`jl-late-lower-gc-frame` in a pipeline, `LateLowerGCFrame`
-in Julia's pipelines): roots the values in Julia's tracked address spaces that are live
-at a safepoint in a GC frame, and lowers Julia's GC intrinsics, allocations, write
-barriers and operand bundles for its runtime. See the documentation for what it does on
-each Julia version.
+Root tracked values live across safepoints in a GC frame (`jl-late-lower-gc-frame`,
+Julia's `LateLowerGCFrame`). Also lower GC intrinsics, allocations, write barriers and
+operand bundles.
 
 Lowering allocations and GC state transitions needs the layout of the runtime's task and
 thread-local state, which is taken from the running Julia (see

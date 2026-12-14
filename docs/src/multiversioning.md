@@ -1,18 +1,12 @@
 # JuliaMultiVersioning
 
-Julia's system and package images run on many CPUs, but code compiled for a recent CPU's
-features runs faster on that CPU. When Julia builds an image for several *targets* (the
-`JULIA_CPU_TARGET` environment variable, or `--cpu-target`), its `JuliaMultiVersioning`
-pass compiles the image's functions once per target where that pays off, and emits tables
-from which Julia's image loader picks, for the CPU it runs on, a version of each function.
+A system or package image can contain several versions of a function, each
+optimized for a different CPU. Set `JULIA_CPU_TARGET` or `--cpu-target` to specify
+the targets. [`JuliaIR.MultiVersioningPass`](@ref) (`jl-multiversioning`) clones
+functions and emits tables that let the image loader select a version for the
+host CPU. It runs only on modules with the `julia.mv.enable` flag.
 
-`jl-multiversioning` (`JuliaIR.MultiVersioningPass`) ports the pass for the IR of every
-Julia version from 1.10 on, and `jlopt` runs it for Julia's name of the pass
-(`JuliaMultiVersioning`, also `JuliaMultiVersioning<external>`). It is a required module
-pass, which does nothing unless the module has the `julia.mv.enable` module flag. The code
-keeps the names and the structure of the C++ (`annotate_module_clones`, `CloneCtx`,
-`prepare_slots!`, `clone_bodies!`, `fix_gv_uses!`, `fix_inst_uses!`, `emit_metadata!`, ...),
-so that both can be read side by side.
+`jlopt` also accepts `JuliaMultiVersioning` and `JuliaMultiVersioning<external>`.
 
 ## Targets
 

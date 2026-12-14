@@ -17,10 +17,9 @@
 """
     JuliaIR.CPUFeaturesError(msg)
 
-The intrinsics that CPUFeatures folds are used in a way that it doesn't support: not
-called (e.g. stored in a global), passed as an argument, called with `invoke`, or
-declared with a result that isn't an integer. Julia's C++ pass crashes or produces
-invalid IR on such IR. Thrown before the module is changed.
+CPUFeatures found an unsupported use of a CPU intrinsic. Examples include storing
+it in a global, passing it as an argument, using `invoke` or declaring a non-integer
+result. The pass throws before changing the module.
 """
 struct CPUFeaturesError <: Exception
     msg::String
@@ -322,11 +321,10 @@ const CPU_FEATURES = define_pass("jl-cpu-features", :module, cpu_features!; requ
     JuliaIR.CPUFeaturesPass(; ports=nothing, target_cpu=nothing, target_features=nothing,
                             target_machine=nothing)
 
-Fold the intrinsics that ask about the CPU the code will run on to constants
-(`jl-cpu-features` in a pipeline): `julia.cpu.have_fma.<type>`
-(`Core.Intrinsics.have_fma`) and, on Julia 1.14 and later, `julia.cpu.supports.<features>`
-(`Base.@cpu_supports`). The answer is decided per calling function, by the target it is
-compiled for. How depends on the Julia version, like Julia's C++ pass:
+Fold CPU queries to constants for each calling function (`jl-cpu-features`). This
+covers `julia.cpu.have_fma.<type>` (`Core.Intrinsics.have_fma`) and, since Julia 1.14,
+`julia.cpu.supports.<features>` (`Base.@cpu_supports`). Target selection depends on
+the Julia version.
 
 - Up to Julia 1.13, the function's `target-features` attribute is searched for features
   that provide FMA (`+fma` or `+fma4` on x86, `+vfp4` or `+vfp4sp` on 32-bit ARM; AArch64

@@ -53,9 +53,9 @@ end
 """
     JuliaIR.runtime_options(facts::Symbol...)
 
-The pass options of a pass that needs the runtime facts `facts` (see
-[`JuliaIR.runtime_layout`](@ref)), for `define_pass`'s `options`: one option per fact
-that gives it explicitly (`task_ptls` is `task-ptls=N` in a pipeline).
+Declare an override for each runtime fact a pass needs. Use the result as `options`
+in `define_pass`. For example, `task_ptls` is written as `task-ptls=N` in a pipeline.
+See [`JuliaIR.runtime_layout`](@ref).
 """
 function runtime_options(facts::Symbol...)
     for f in facts
@@ -523,11 +523,10 @@ const POOL_CLASSES_LOCK = ReentrantLock()
 """
     JuliaIR.gc_pool_class(dialect::Dialect, sz::Integer)
 
-How the running Julia's GC allocates an object of `sz` bytes: the offset of its pool in
-the thread-local state and the size of the pool's objects, `(offset, osize)`, or
-`nothing` when the object is too big for a pool. This is what Julia's FinalLowerGC asks
-the runtime (`jl_gc_classify_pools`), which compiles the allocation into a call of the
-pool's allocation function, and depends on the build (e.g. the page size).
+Return the GC pool offset and object size `(offset, osize)` for a payload of `sz` bytes,
+or `nothing` for a large allocation. The offset is relative to thread-local storage.
+FinalLowerGC queries the running Julia (`jl_gc_classify_pools`) since the result depends
+on the runtime build, including the page size.
 
 Only the running Julia's GC can be asked: for another `dialect`, or a running Julia that
 was built with another GC than the stock one, this throws a

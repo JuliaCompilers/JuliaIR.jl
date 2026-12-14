@@ -243,10 +243,9 @@ const LOWER_EXC_HANDLERS =
     JuliaIR.LowerExcHandlersPass(; ports=nothing, handler_size=nothing, handler_align=nothing,
                                  setjmp=nothing, setjmp_savemask=nothing)
 
-Lower Julia's exception handlers (`julia.except_enter` and the matching
-`jl_pop_handler` calls) to calls of the runtime's `jl_enter_handler` and `setjmp` on
-stack buffers (`jl-lower-exc-handlers` in a pipeline). Only Julia 1.10 to 1.12 emit
-these; for later dialects the pass does nothing.
+Lower exception handlers to `jl_enter_handler` and `setjmp` on stack buffers
+(`jl-lower-exc-handlers`). Only Julia 1.10 through 1.12 emit `julia.except_enter`
+and matching `jl_pop_handler` calls. The pass does nothing on later dialects.
 
 The lowering depends on the Julia runtime the code will run with (the size of its
 exception handler structure and the name of its `setjmp`), which is taken from the

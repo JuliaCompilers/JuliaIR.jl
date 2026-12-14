@@ -147,14 +147,12 @@ const DEMOTE_FLOAT16 = define_pass("jl-demote-float16", :function, demote_float1
 """
     JuliaIR.DemoteFloat16Pass(; ports=nothing, fp16=:auto, bf16=:auto, jit_features=true)
 
-Perform floating-point arithmetic on `half` (`fp16`) and `bfloat` (`bf16`) values in
-`float`, truncating every result, so that the IEEE semantics of the 16-bit types are
-preserved on targets that don't support them natively (`jl-demote-float16` in a
-pipeline). Whether a type is demoted is decided by the policies: `:demote` and `:keep`
-apply to every function, `:auto` follows the rule of the Julia version, which reads the
-function's `target-features` (Julia 1.10, 1.11) or `julia.hasfp16`/`julia.hasbf16`
-attributes (1.12 and later; without them, `half` is demoted only on PowerPC and `bfloat`
-is kept). Operations with all fast-math flags are left alone.
+Compute `half` and `bfloat` arithmetic in `float` and truncate each result
+(`jl-demote-float16`). Leave negation and operations with all fast-math flags alone.
+Set `fp16` and `bf16` to `:demote` or `:keep` to override the per-function decision.
+The default (`:auto`) uses `target-features` on Julia 1.10 and 1.11, then
+`julia.hasfp16` and `julia.hasbf16`. Without these latter attributes, keep `bfloat`
+and demote `half` only on PowerPC.
 
 For a function without `target-features`, Julia 1.10 and 1.11 use the features of
 Julia's JIT, as the C++ pass does in Julia's pipeline: `half` is kept if the JIT

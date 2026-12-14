@@ -210,11 +210,10 @@ const GC_INVARIANT_VERIFIER = define_pass("jl-gc-invariant-verifier", :function,
 """
     JuliaIR.GCInvariantVerifierPass(; ports=nothing, strong=false)
 
-Check that functions obey the invariants of Julia's GC address spaces
-(`jl-gc-invariant-verifier` in a pipeline, `jl-gc-invariant-verifier<strong>` for
-`strong=true`), and throw a [`JuliaIR.GCInvariantError`](@ref) listing every violation
-otherwise. `strong` also rejects GEPs of tracked pointers, which Julia's code generator
-never emits but the optimizer may introduce.
+Check Julia's GC address spaces (`jl-gc-invariant-verifier`). Throw a
+[`JuliaIR.GCInvariantError`](@ref) listing all violations. With `strong=true`
+(`jl-gc-invariant-verifier<strong>`), also reject GEPs of tracked pointers.
+Julia's optimizer can introduce these after code generation.
 
 See [`JuliaIR.Pass`](@ref) for `ports`, which selects this package's port or Julia's
 C++ pass.

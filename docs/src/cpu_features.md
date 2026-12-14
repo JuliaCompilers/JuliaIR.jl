@@ -1,14 +1,13 @@
 # CPUFeatures
 
-Julia code can ask about the CPU it will run on: `Core.Intrinsics.have_fma(T)` (used by
-`fma` and some of `Base.Math`) and, from Julia 1.14 on, `Base.@cpu_supports`. The code
-generator emits calls of intrinsics for these, `julia.cpu.have_fma.<type>` (`f16`, `f32`,
-`f64`) and `julia.cpu.supports.<features>` (a comma-separated list of LLVM's feature
-names, e.g. `julia.cpu.supports.avx2,fma`), which Julia's CPUFeatures pass folds to
-constants. `jl-cpu-features` (Julia's name `CPUFeatures`, created with
-[`JuliaIR.CPUFeaturesPass`](@ref)) is its port. It decides per calling function, so that
-multiversioned clones of a function, which have their own `target-cpu` and
-`target-features` attributes, get their own answers.
+[`JuliaIR.CPUFeaturesPass`](@ref) (`jl-cpu-features`) folds CPU queries to constants
+for each calling function. [Multiversioned clones](multiversioning.md) can get
+different answers based on their `target-cpu` and `target-features` attributes.
+
+| Julia query | Intrinsic |
+| --- | --- |
+| `Core.Intrinsics.have_fma(T)` | `julia.cpu.have_fma.<type>` for `f16`, `f32` or `f64` |
+| `Base.@cpu_supports` (Julia 1.14 and later) | `julia.cpu.supports.<features>` with comma-separated LLVM feature names, e.g. `julia.cpu.supports.avx2,fma` |
 
 ## How the answer is decided
 
