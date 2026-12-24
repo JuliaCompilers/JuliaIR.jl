@@ -477,6 +477,65 @@ custom_passes(pb::PassBuilder) =
     end
 end
 
+@testset "registration invalidation" begin
+    # Packages extend `Int64`, `UInt64`, `<=`, `all`, `String`, `show(::IO, ::Type)`, and
+    # `convert(::Type{String}, x)` for their own types. Loading them first shouldn't
+    # invalidate `JuliaIR.register!` or `convert_option`.
+    script = raw"""
+        using JuliaIR, LLVM
+
+        functions = [
+            "register!(pb)" => (pb -> JuliaIR.register!(pb), (LLVM.PassBuilder,)),
+            "register!(pb; ports=true)" =>
+                (pb -> JuliaIR.register!(pb; ports=true), (LLVM.PassBuilder,)),
+            "register!(pb; options)" =>
+                ((pb, opts) -> JuliaIR.register!(pb; options=opts),
+                 (LLVM.PassBuilder, Dict{String,NamedTuple})),
+            "convert_option" =>
+                ((spec, v) -> JuliaIR.convert_option(spec, v[1], "opt"),
+                 (JuliaIR.OptionSpec, Vector{Any})),
+        ]
+        function isvalid_code((f, types))
+            mi = only(Base.specializations(only(methods(f, types))))
+            isdefined(mi, :cache) || return false
+            code = mi.cache
+            while code.max_world != typemax(UInt)
+                isdefined(code, :next) || return false
+                code = code.next
+            end
+            return true
+        end
+        for (name, (f, types)) in functions
+            precompile(f, types) && isvalid_code((f, types)) || error("$name does not compile")
+        end
+
+        struct Foo <: Real end
+        struct MyInt <: Integer end
+        struct MyVec <: AbstractVector{Int} end
+        struct MyStr <: AbstractString end
+        invalidated = String[]
+        for (what, def) in [
+                "Int64" => :(Base.Int64(::MyInt) = 0),
+                "UInt64" => :(Base.UInt64(::MyInt) = UInt64(0)),
+                "<=" => :(Base.:(<=)(::MyInt, ::Int) = true),
+                "all" => :(Base.all(f::Function, ::MyVec) = true),
+                "String" => :(Base.String(::MyStr) = ""),
+                "convert" => :(Base.convert(::Type{String}, ::Foo) = ""),
+                "show" => :(Base.show(io::IO, ::Type{Foo}) = print(io, "Foo"))]
+            eval(def)
+            for (name, f) in functions
+                (name in invalidated || isvalid_code(f)) && continue
+                println(stderr, "$name is invalidated by $what")
+                push!(invalidated, name)
+            end
+        end
+        exit(isempty(invalidated) ? 0 : 1)
+        """
+    cmd = `$(Base.julia_cmd()) --code-coverage=none --startup-file=no
+           --project=$(Base.active_project()) -e $script`
+    @test success(pipeline(cmd; stdout, stderr))
+end
+
 # what the pass constructors return: the pipeline text of a port or of Julia's C++ pass
 @testset "pass constructors" begin
     julia = LLVM.library() === LLVM.julia_library
