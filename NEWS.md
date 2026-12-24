@@ -1,5 +1,10 @@
 # JuliaIR.jl release notes
 
+## v0.4.1
+
+- The constructors of passes are no longer invalidated by packages that add methods to
+  `convert(::Type{String}, x)`, `show(::IO, ::Type)` or `>=` for their own types.
+
 ## v0.4.0
 
 - **Breaking change.** `LateLowerGCPass` no longer accepts `slot_resets`,
