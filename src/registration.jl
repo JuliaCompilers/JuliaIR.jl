@@ -88,7 +88,7 @@ and pipeline syntax cannot express it.
 function option(@nospecialize(T::Type), @nospecialize(default); text::Bool=true,
                 valid=nothing, requirement::String="")
     text && text_form(T) === nothing &&
-        throw(ArgumentError("options of type $T have no text form; declare them with `text=false`"))
+        throw(ArgumentError(lazy"options of type $T have no text form; declare them with `text=false`"))
     spec = OptionSpec(T, default, text, valid,
                       isempty(requirement) ? describe(T) : requirement)
     check_value(spec, default, "the default of the option")
@@ -107,7 +107,10 @@ option_defaults(specs::NamedTuple) = map(spec -> spec.default, specs)
 # options a pipeline gives.
 function option_tuple(specs::NamedTuple, given)
     T = NamedTuple{keys(specs), Tuple{(spec.type for spec in specs)...}}
-    return T(Tuple(given[k] for k in keys(specs)))
+    # `T` isn't known when inferring this. without the barrier, inference considers every
+    # `NamedTuple` constructor, and callers depend on methods those may call, like `>=` in
+    # `ntuple`, which packages commonly add for their own types.
+    return Base.inferencebarrier(T)(Tuple(given[k] for k in keys(specs)))::NamedTuple
 end
 
 # the type of the values of an option other than `nothing`
@@ -137,8 +140,9 @@ function describe(@nospecialize(T::Type))
     S === Int && return "an integer"
     S === UInt && return "an address"
     S === String && return "a string"
-    S <: AbstractVector && return "a vector of $(eltype(S))"
-    name = string(S)
+    # (packages that define `show` for their types would invalidate the callers)
+    S <: AbstractVector && return "a vector of $(Base.inferencebarrier(string)(eltype(S))::String)"
+    name = Base.inferencebarrier(string)(S)::String
     return occursin(r"^([AEIOU]|LLVM)"i, name) ? "an $name" : "a $name"
 end
 
@@ -218,7 +222,7 @@ function value_string(spec::OptionSpec, @nospecialize(v))
     form = text_form(spec.type)
     form === :yes_no && return v ? "yes" : "no"
     form === :symbol && return replace(string(v), '_' => '-')
-    form === :address && return "0x" * string(v; base=16)
+    form === :address && return "0x" * string(v::UInt; base=16)
     return string(v)
 end
 
@@ -590,15 +594,18 @@ function make_pass(def::PassDefinition, ports::Union{Nothing,Bool};
         configured &&
             throw(ArgumentError("this form of $(def.name) is only supported by this package's port; use `ports=true`"))
         opts = String[]
-        for (k, v) in [(k => v for (k, v) in pairs(policies) if v !== nothing)...,
-                       pairs(kwargs)...]
+        cpp_opts = Pair{Symbol,Any}[k => v for (k, v) in pairs(policies) if v !== nothing]
+        for (k, v) in pairs(kwargs)
+            push!(cpp_opts, k => v)
+        end
+        for (k, v) in cpp_opts
             k in keys(policies) || haskey(def.options, k) ||
-                throw(ArgumentError("unknown option $k for pass $(def.name)"))
+                throw(ArgumentError(lazy"unknown option $k for pass $(def.name)"))
             k in def.cpp_options ||
-                throw(ArgumentError("option $k is only supported by this package's port of $cpp; use `ports=true`"))
+                throw(ArgumentError(lazy"option $k is only supported by this package's port of $cpp; use `ports=true`"))
             v isa Bool ||
-                throw(ArgumentError("option $k of pass $cpp must be true or false"))
-            push!(opts, v ? string(k) : "no-$k")
+                throw(ArgumentError(lazy"option $k of pass $cpp must be true or false"))
+            push!(opts, v ? String(k) : "no-" * String(k))
         end
         text = isempty(opts) ? cpp : "$cpp<$(join(opts, ";"))>"
         return Pass(def, false, text, (; fp16=:auto, bf16=:auto, gc_barrier=:stock), (;),
@@ -624,10 +631,10 @@ function make_pass(def::PassDefinition, ports::Union{Nothing,Bool};
         if !spec.text
             keyword_only = true
         elseif v !== nothing
-            str = text_form(spec.type) === :flag ? (v ? option_key(k) : "no-" * option_key(k)) :
-                  "$(option_key(k))=$(value_string(spec, v))"
+            str = (text_form(spec.type) === :flag ? (v ? option_key(k) : "no-" * option_key(k)) :
+                  "$(option_key(k))=$(value_string(spec, v))")::String
             any(in(PIPELINE_SYNTAX), str) &&
-                throw(ArgumentError("option $k of pass $(def.name) can't be written in a pipeline: $(repr(string(v))) contains one of $(join(PIPELINE_SYNTAX, ' '))"))
+                throw(ArgumentError(lazy"option $k of pass $(def.name) can't be written in a pipeline: $(repr(string(v))) contains one of $(join(PIPELINE_SYNTAX, ' '))"))
             push!(opts, str)
         end
     end
