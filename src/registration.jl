@@ -160,19 +160,27 @@ function check_value(spec::OptionSpec, @nospecialize(value), what)
     return
 end
 
+function _convert_integer(::Type{S}, v::Integer) where {S}
+    return typemin(S) <= v <= typemax(S) ? S(v) : v
+end
+function _convert_vector(::Type{S}, v::AbstractVector) where {S}
+    return all(x -> x isa eltype(S), v) ? convert(S, collect(v)) : v
+end
+_convert_string(v::AbstractString) = String(v)
+
 # a keyword argument for an option, converted to the option's type
 function convert_option(spec::OptionSpec, @nospecialize(v), what)
     S = nonnothing(spec.type)
     value = if v === nothing || v isa S
         v
-    elseif (S === Int || S === UInt) && v isa Integer && typemin(S) <= v <= typemax(S)
-        S(v)
+    elseif (S === Int || S === UInt) && v isa Integer
+        Base.inferencebarrier(_convert_integer)(S, v)
     elseif S === UInt && v isa Ptr
         UInt(v)
     elseif S === String && v isa AbstractString
-        String(v)
-    elseif S <: AbstractVector && v isa AbstractVector && all(x -> x isa eltype(S), v)
-        convert(S, collect(v))
+        Base.inferencebarrier(_convert_string)(v)::String
+    elseif S <: AbstractVector && v isa AbstractVector
+        Base.inferencebarrier(_convert_vector)(S, v)
     else
         v
     end
@@ -252,7 +260,10 @@ function parse_options(str::AbstractString; fp16::Symbol=:auto, bf16::Symbol=:au
                        gc_barrier::Symbol=:stock, options::NamedTuple=(;),
                        values::NamedTuple=option_defaults(option_specs(options)))
     specs = option_specs(options)
-    given = Dict{Symbol,Any}(pairs(values))
+    given = Dict{Symbol,Any}()
+    for k in keys(values)
+        given[k] = getfield(values, k)
+    end
     seen = Set{Symbol}()
     for opt in split(str, ';'; keepempty=false)
         key, value = if occursin('=', opt)
@@ -282,14 +293,17 @@ function parse_options(str::AbstractString; fp16::Symbol=:auto, bf16::Symbol=:au
             value === nothing && throw(ArgumentError("option gc-barrier requires a value"))
             gc_barrier = Symbol(replace(value, '-' => '_'))
         elseif haskey(specs, name)
-            given[name] = parse_value(specs[name], name, key, value, negated)
+            given[name] = parse_value(getfield(specs, name)::OptionSpec, name, key, value, negated)
         else
-            known = [POLICY_KEYS..., (option_key(k) for k in keys(specs))...]
+            known = String[POLICY_KEYS...]
+            for k in keys(specs)
+                push!(known, option_key(k))
+            end
             throw(ArgumentError("unknown option $key; expected one of $(join(known, ", "))"))
         end
     end
-    for (k, spec) in pairs(specs)
-        check_value(spec, given[k], "option $(option_key(k))")
+    for k in keys(specs)
+        check_value(getfield(specs, k)::OptionSpec, given[k], "option $(option_key(k))")
     end
     dialect = running_dialect(fp16, bf16, gc_barrier)
     return PassOptions(dialect, option_tuple(specs, given))
@@ -464,11 +478,15 @@ end
 # the values of the pass-specific options of `def`: the defaults, overridden by keyword
 # arguments (converted to the options' types)
 function option_values(def::PassDefinition, kwargs)
-    given = Dict{Symbol,Any}(pairs(option_defaults(def.options)))
-    for (k, v) in pairs(kwargs)
+    given = Dict{Symbol,Any}()
+    for k in keys(def.options)
+        given[k] = (getfield(def.options, k)::OptionSpec).default
+    end
+    for k in keys(kwargs)
         haskey(def.options, k) ||
             throw(ArgumentError("unknown option $k for pass $(def.name)"))
-        given[k] = convert_option(def.options[k], v, "option $k of pass $(def.name)")
+        spec = getfield(def.options, k)::OptionSpec
+        given[k] = convert_option(spec, kwargs[k], "option $k of pass $(def.name)")
     end
     return option_tuple(def.options, given)
 end
@@ -736,9 +754,17 @@ registers(def::PassDefinition, ports::Bool) = ports || isempty(def.cpp_name)
 
 function registrations(ports::Bool, fp16::Symbol, bf16::Symbol, gc_barrier::Symbol,
                        options::AbstractDict)
-    passes = LLVM.CustomPass[custom_pass(def; fp16, bf16, gc_barrier,
-                                         get(options, def.name, (;))...)
-                             for def in PASSES if registers(def, ports)]
+    passes = LLVM.CustomPass[]
+    for def in PASSES
+        registers(def, ports) || continue
+        pass = if isempty(options) || !haskey(options, def.name)
+            custom_pass(def; fp16, bf16, gc_barrier)
+        else
+            opts = options[def.name]
+            Base.inferencebarrier(custom_pass)(def; fp16, bf16, gc_barrier, opts...)::LLVM.CustomPass
+        end
+        push!(passes, pass)
+    end
     return append!(passes, marker_passes())
 end
 
