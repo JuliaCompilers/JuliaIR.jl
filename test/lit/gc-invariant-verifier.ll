@@ -34,9 +34,25 @@
 ; RUN: rm -f %t.ledger
 ; RUN: env JULIAIR_LEDGER=%t.ledger opt -passes=GCInvariantVerifier -S %t/valid.ll -o /dev/null
 ; RUN: grep -c 'pass	jl-gc-invariant-verifier	julia=' %t.ledger | FileCheck --check-prefix=COUNT %s
-; COUNT: 2
+; COUNT: 3
 
 ;--- valid.ll
+@a = private constant i64 1
+@b = private constant i64 2
+@table = private constant [2 x ptr addrspace(11)] [ptr addrspace(11) addrspacecast (ptr @a to ptr addrspace(11)), ptr addrspace(11) addrspacecast (ptr @b to ptr addrspace(11))]
+
+; derived pointers in constant memory are LLVM constants (JuliaLang/julia#65389)
+; VALID-LABEL: @constant_memory(
+define i64 @constant_memory(i64 %i, ptr %p) {
+  %slot = getelementptr inbounds [2 x ptr addrspace(11)], ptr @table, i64 0, i64 %i
+  %from_table = load ptr addrspace(11), ptr %slot
+  %from_const = load ptr addrspace(11), ptr %p, !tbaa !0
+  %x = load i64, ptr addrspace(11) %from_table
+  %y = load i64, ptr addrspace(11) %from_const
+  %sum = add i64 %x, %y
+  ret i64 %sum
+}
+
 ; VALID-LABEL: @valid(
 define ptr addrspace(10) @valid(ptr addrspace(10) %obj, ptr %p) {
   %derived = addrspacecast ptr addrspace(10) %obj to ptr addrspace(11)
@@ -53,6 +69,10 @@ define ptr addrspace(10) @valid(ptr addrspace(10) %obj, ptr %p) {
 define void @skipped() noinline optnone {
   ret void
 }
+
+!0 = !{!1, !1, i64 0, i64 1}
+!1 = !{!"jtbaa_const", !2}
+!2 = !{!"jtbaa"}
 
 ;--- invalid.ll
 ; INVALID: GC invariants are violated in function invalid

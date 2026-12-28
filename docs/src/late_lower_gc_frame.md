@@ -38,6 +38,7 @@ versions are fields of `JuliaIR.Dialect`:
 | write barriers | lowered | same | same | lowered, also queuing image objects | elided when unnecessary, otherwise left to FinalLowerGC | same |
 | `gc-transition` bundles | dropped | dropped | lowered through the GC stack's task | lowered through the bundle's state | same | same |
 | `ijl_gc_small_alloc` declared | no | no | yes | yes | yes | yes |
+| allocation functions return `noundef` | no | no | no | no | no | yes |
 | `julia.gc_alloc_memory` lowered | no | no | no | no | yes | yes |
 
 From Julia 1.14 on, the `gc_barrier` policy of the dialect selects the write-barrier build
@@ -144,9 +145,6 @@ Deliberate differences, on the IR of every Julia version:
 - The GC state byte of a thread is accessed with an alignment that holds: the C++ pass
   claims pointer alignment, which the byte at offset 25 of Julia 1.12 and 1.13 doesn't
   have (it does at 1.14's offset 128).
-- Allocas that are moved into the GC frame get their slots in the order of the
-  function. The C++ pass iterates over a hash map keyed by the allocas' addresses, so its
-  order changes from run to run (upstream's tests check these slots with `CHECK-DAG`).
 - What the C++ pass takes from the host (`sizeof(void*)`, for alignments, for the size
   of frame slots, and for the layout of a Memory's header and the size of the largest
   pooled object) comes from the module's data layout. This also supports targets with a
@@ -179,8 +177,13 @@ we compare the port with Julia's C++ pass.
   that is no longer needed stayed in its slot until another value took it or the
   function returned).
 - Julia 1.12 (JuliaLang/julia#55767): the allocas of tracked pointers get their frame
-  slots like the other rooted allocas, in the order of the function; Julia 1.11 and older
-  place them first.
+  slots like the other rooted allocas; Julia 1.11 and older place them first.
+- Julia 1.15 (JuliaLang/julia#65817): allocas that are moved into the GC frame get their
+  slots in the order in which the pass discovers them. Older versions iterate over a hash
+  map keyed by the allocas' addresses, so their order changes from run to run.
+- Julia 1.15 (JuliaLang/julia#65389): derived pointers loaded from constant memory, e.g.
+  from the lookup table that SimplifyCFG makes of a switch over constants, are permanently
+  rooted. Older versions fail on them.
 - Julia 1.12 (JuliaLang/julia#55767): the null stores to rooted allocas in the entry
   block, up to the first other store to one of them, are removed, since the frame slots
   that replace these allocas start out null.

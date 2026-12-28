@@ -4,6 +4,16 @@
 
 - The constructors of passes are no longer invalidated by packages that add methods to
   `convert(::Type{String}, x)`, `show(::IO, ::Type)` or `>=` for their own types.
+- Support Julia 1.14.0-rc1 and later: LowerPTLS reads the GC stack through the runtime's
+  variables in JIT mode (JuliaLang/julia#64648), and CorrelatedValuePropagation also runs
+  before the early JumpThreading (JuliaLang/julia#65654).
+- Follow Julia master: the runtime's functions that allocate objects or adopt threads
+  return `noundef` values on Julia 1.15.
+- On all versions, derived pointers can be loaded from constant memory
+  (JuliaLang/julia#65389), and LateLowerGCFrame assigns the frame slots of allocas in the
+  order in which it discovers them (JuliaLang/julia#65817).
+- AllocOpt no longer splits an object if a `memset` sets only a part of a reference
+  (JuliaLang/julia#66184).
 
 ## v0.4.0
 

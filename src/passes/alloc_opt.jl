@@ -151,12 +151,13 @@ function optimize_all!(opt::AllocOpt)
         has_unboxed = info.has_unknown_unboxed || is_memory
         has_ref = info.has_unknown_objref
         has_refaggr = info.has_unknown_objrefaggr
-        for field in info.fields
+        for (offset, field) in zip(info.offsets, info.fields)
             has_unboxed |= field.hasunboxed
             if field.hasobjref
                 has_ref = true
                 if field.hasaggr || field.multiloc ||
-                   field.size != storage_size(opt.dl, opt.T_prjlvalue)
+                   field.size != storage_size(opt.dl, opt.T_prjlvalue) ||
+                   has_partial_memset(info, offset, field.size)
                     has_refaggr = true
                     break
                 end

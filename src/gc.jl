@@ -189,6 +189,18 @@ function tbaa_derives_from(tag::MDNode, names)
     return false
 end
 
+# Whether a load gets a derived pointer from constant memory: a constant global, or
+# `jtbaa_const`. Julia never stores derived pointers, so it is an LLVM constant, e.g. in
+# the lookup table that SimplifyCFG makes of a switch, and permanently rooted
+# (JuliaLang/julia#65389).
+function is_derived_load_from_const_memory(li::LLVM.LoadInst)
+    is_pointer(li) && pointer_addrspace(li) == AS_DERIVED || return false
+    tbaa = get(li.metadata, LLVM.MD_tbaa, nothing)
+    tbaa !== nothing && tbaa_derives_from(tbaa, ("jtbaa_const",)) && return true
+    base = strip_inbounds_offsets(li.operands[1])
+    return base isa LLVM.GlobalVariable && LLVM.isconstant(base)
+end
+
 # The access tag `tag` without its immutability flag, like LLVM's
 # `MDBuilder::createMutableTBAAAccessTag`: the tag itself if it is mutable, otherwise a
 # new tag `!{base, access, i64 offset}`, or `!{base, access, i64 offset, i64 size}` for the
@@ -281,20 +293,25 @@ function add_gc_alloc_attributes!(g::GCCodegen, f::LLVM.Function)
         push!(f.function_attributes, EnumAttribute("willreturn"))
         push!(f.function_attributes, EnumAttribute("nounwind"))
     end
+    add_gc_alloc_return_attributes!(g, f)
+    return f
+end
+
+function add_gc_alloc_return_attributes!(g::GCCodegen, f::LLVM.Function)
     push!(f.return_attributes, EnumAttribute("noalias"))
     push!(f.return_attributes, EnumAttribute("nonnull"))
-    return f
+    g.dialect.runtime_noundef_results && push!(f.return_attributes, EnumAttribute("noundef"))
+    return
 end
 
 # the attributes of the runtime's allocation functions for cancellation reset regions
 # (`addResetSafeGCAllocAttributes`, Julia 1.15): without the memory effects, as they
 # also update the task's reset context
-function add_reset_safe_gc_alloc_attributes!(f::LLVM.Function)
+function add_reset_safe_gc_alloc_attributes!(g::GCCodegen, f::LLVM.Function)
     push!(f.function_attributes, EnumAttribute("allockind", 1))  # AllocFnKind::Alloc
     push!(f.function_attributes, EnumAttribute("willreturn"))
     push!(f.function_attributes, EnumAttribute("nounwind"))
-    push!(f.return_attributes, EnumAttribute("noalias"))
-    push!(f.return_attributes, EnumAttribute("nonnull"))
+    add_gc_alloc_return_attributes!(g, f)
     return f
 end
 
@@ -441,7 +458,7 @@ function get_or_declare(g::GCCodegen, which::Symbol; check::Bool=false)
         add_gc_alloc_attributes!(g, f)
     elseif which in (:gc_alloc_typed_reset_safe, :gc_big_alloc_reset_safe,
                      :gc_small_alloc_reset_safe)
-        add_reset_safe_gc_alloc_attributes!(f)
+        add_reset_safe_gc_alloc_attributes!(g, f)
     elseif which === :new_gc_frame
         push!(f.return_attributes, EnumAttribute("noalias"))
         push!(f.return_attributes, EnumAttribute("nonnull"))

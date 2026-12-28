@@ -1109,7 +1109,7 @@ end
             declare void @use(ptr)""")
         @test pa == PreservedAnalyses(AllAnalyses)
         # the GC stack through the thread pointer, or the getter: the CFG is unchanged
-        # (from Julia 1.15 on, which chooses at run time, only with the getter)
+        # (from Julia 1.14.0-rc1 on, which chooses at run time, only with the getter)
         pa, out = lower(ir(get_ir), dialect.ptls_jit_getter === :slots ?
                                     "tls-elf-support=no" : "tls-offset=-8;tls-elf-support=yes")
         @test pa == PreservedAnalyses(CFGAnalyses)
@@ -1195,7 +1195,8 @@ end
               ret void
             }""", "tls-offset=-8;tls-elf-support=yes;task-gcstack=152;task-ptls=168;tls-safepoint=16;tls-gc-state=25")
         @test occursin("call addrspace(1) ptr @$(dialect.ptls_adopt_thread)()", out)
-        @test occursin("declare ptr @$(dialect.ptls_adopt_thread)() addrspace(1)", out)
+        noundef = dialect.runtime_noundef_results ? "noundef " : ""
+        @test occursin("declare $(noundef)ptr @$(dialect.ptls_adopt_thread)() addrspace(1)", out)
         # the getter's replacements are in the default address space
         as1_ir = """
             target triple = "x86_64-unknown-linux-gnu"

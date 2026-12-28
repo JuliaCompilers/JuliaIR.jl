@@ -9,10 +9,10 @@
 
 ; JIT mode, through the thread pointer
 ; RUN: %if julia-1.10 || julia-1.11 || julia-1.12 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefixes=CHECK,SWIFT,TAKENAME %}
-; RUN: %if julia-1.13 || julia-1.14 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefixes=CHECK,GCSTACK %}
-; from Julia 1.15 on, like in imaging mode, through the runtime's variables
-; RUN: %if julia-ge-1.15 %{ opt -passes='jl-lower-ptls<tls-elf-support=yes>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefix=SLOTS %}
-; RUN: %if julia-ge-1.15 %{ opt -mtriple=x86_64-w64-windows-gnu -passes='jl-lower-ptls<tls-elf-support=no>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefix=SLOTS-WIN %}
+; RUN: %if julia-1.13 || (julia-1.14 && !dialect.ptls_jit_getter=slots) %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefixes=CHECK,GCSTACK %}
+; from Julia 1.14.0-rc1 on, like in imaging mode, through the runtime's variables
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-elf-support=yes>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefix=SLOTS %}
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -mtriple=x86_64-w64-windows-gnu -passes='jl-lower-ptls<tls-elf-support=no>' -S %t/jit.ll | FileCheck %t/jit.ll --check-prefix=SLOTS-WIN %}
 
 ; the thread pointer of each architecture (RISC-V's from Julia 1.12 on)
 ; RUN: opt -mtriple=aarch64-unknown-linux-gnu -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/arch.ll | FileCheck %t/arch.ll --check-prefix=AARCH64
@@ -22,23 +22,23 @@
 ; RUN: %if julia-1.10 || julia-1.11 %{ not opt -mtriple=riscv64-unknown-linux-gnu -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/arch.ll 2>&1 | FileCheck %t/arch.ll --check-prefix=NOTP-RISCV %}
 ; RUN: not opt -mtriple=powerpc64le-unknown-linux-gnu -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/arch.ll 2>&1 | FileCheck %t/arch.ll --check-prefix=NOTP-PPC
 ; on macOS, from Julia 1.14 on, through the pthread keys on AArch64 and never on x86-64
-; RUN: %if julia-1.14 %{ opt -mtriple=arm64-apple-macosx -passes='jl-lower-ptls<tls-offset=16>' -S %t/arch.ll | FileCheck %t/arch.ll --check-prefixes=DARWIN-AARCH64,DARWIN-AARCH64-JIT %}
-; RUN: %if julia-ge-1.15 %{ opt -mtriple=arm64-apple-macosx -passes=jl-lower-ptls -S %t/arch.ll | FileCheck %t/arch.ll --check-prefix=DARWIN-AARCH64 %}
-; RUN: %if julia-1.14 %{ opt -mtriple=x86_64-apple-darwin -passes='jl-lower-ptls<tls-offset=16>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=RESOLVED %}
+; RUN: %if julia-1.14 && !dialect.ptls_jit_getter=slots %{ opt -mtriple=arm64-apple-macosx -passes='jl-lower-ptls<tls-offset=16>' -S %t/arch.ll | FileCheck %t/arch.ll --check-prefixes=DARWIN-AARCH64,DARWIN-AARCH64-JIT %}
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -mtriple=arm64-apple-macosx -passes=jl-lower-ptls -S %t/arch.ll | FileCheck %t/arch.ll --check-prefix=DARWIN-AARCH64 %}
+; RUN: %if julia-1.14 && !dialect.ptls_jit_getter=slots %{ opt -mtriple=x86_64-apple-darwin -passes='jl-lower-ptls<tls-offset=16>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=RESOLVED %}
 ; a module without a triple is for the running Julia's host
 ; RUN: %if x86_64 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/no-triple.ll | FileCheck %t/no-triple.ll %}
 
 ; JIT mode, through the getter: at the process address up to Julia 1.13 (with the key on
-; Darwin), through `jl_get_pgcstack_resolved` from 1.14 on (always with `tls-getters`)
+; Darwin), through `jl_get_pgcstack_resolved` up to 1.14.0-beta2 (always with `tls-getters`)
 ; RUN: %if julia-1.10 || julia-1.11 || julia-1.12 || julia-1.13 %{ opt -passes='jl-lower-ptls<tls-offset=-1;pgcstack-getter=0x1000;pgcstack-key=0x2000>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=ADDRESS %}
 ; RUN: %if julia-1.10 || julia-1.11 || julia-1.12 || julia-1.13 %{ opt -mtriple=x86_64-apple-darwin -passes='jl-lower-ptls<tls-offset=-1;pgcstack-getter=0x1000;pgcstack-key=0x2000>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=ADDRESS-KEY %}
-; RUN: %if julia-1.14 %{ opt -passes='jl-lower-ptls<tls-offset=-1>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=RESOLVED %}
-; RUN: %if julia-1.14 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;tls-getters>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=RESOLVED %}
+; RUN: %if julia-1.14 && !dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-offset=-1>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=RESOLVED %}
+; RUN: %if julia-1.14 && !dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;tls-getters>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=RESOLVED %}
 ; RUN: %if julia-1.10 || julia-1.11 || julia-1.12 || julia-1.13 %{ not opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;tls-getters>' -S %t/getter.ll 2>&1 | FileCheck %t/getter.ll --check-prefix=NO-TLS-GETTERS %}
-; from Julia 1.15 on, from the runtime's variable (always with `tls-getters`)
-; RUN: %if julia-ge-1.15 %{ opt -passes='jl-lower-ptls<tls-elf-support=no>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=SLOT %}
-; RUN: %if julia-ge-1.15 %{ opt -passes='jl-lower-ptls<tls-elf-support=yes;tls-getters>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=SLOT %}
-; RUN: %if julia-ge-1.15 %{ opt -mtriple=x86_64-apple-darwin -passes=jl-lower-ptls -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=SLOT-KEY %}
+; from Julia 1.14.0-rc1 on, from the runtime's variable (always with `tls-getters`)
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-elf-support=no>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=SLOT %}
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-elf-support=yes;tls-getters>' -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=SLOT %}
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -mtriple=x86_64-apple-darwin -passes=jl-lower-ptls -S %t/getter.ll | FileCheck %t/getter.ll --check-prefix=SLOT-KEY %}
 
 ; imaging mode, with ELF TLS (the TLS offset, or the getter where the loader found none:
 ; 0, from Julia 1.14 on -1) and without (the getter, with the key on Darwin)
@@ -58,11 +58,11 @@
 ; RUN: %if julia-1.11 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;task-gcstack=112;task-ptls=128;tls-safepoint=16;tls-gc-state=25>' -S %t/or-new.ll | FileCheck %t/or-new.ll --check-prefixes=CHECK,LEGACY,V111 -DTASK=-14 -DPTLS=16 -DSTATE=25 %}
 ; RUN: %if julia-1.12 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;task-gcstack=152;task-ptls=168;tls-safepoint=16;tls-gc-state=25>' -S %t/or-new.ll | FileCheck %t/or-new.ll --check-prefixes=CHECK,NEW -DTASK=-152 -DPTLS=168 -DSTATE=25 %}
 ; RUN: %if julia-1.13 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;task-gcstack=152;task-ptls=168;tls-safepoint=16;tls-gc-state=25>' -S %t/or-new.ll | FileCheck %t/or-new.ll --check-prefixes=CHECK,NEW -DTASK=-152 -DPTLS=168 -DSTATE=25 %}
-; RUN: %if julia-1.14 %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;task-gcstack=192;task-ptls=208;tls-safepoint=16;tls-gc-state=128>' -S %t/or-new.ll | FileCheck %t/or-new.ll --check-prefixes=CHECK,NEW -DTASK=-192 -DPTLS=208 -DSTATE=128 %}
-; in imaging mode (and JIT mode from Julia 1.15 on), the GC stack found through the image's
+; RUN: %if julia-1.14 && !dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes;task-gcstack=192;task-ptls=208;tls-safepoint=16;tls-gc-state=128>' -S %t/or-new.ll | FileCheck %t/or-new.ll --check-prefixes=CHECK,NEW -DTASK=-192 -DPTLS=208 -DSTATE=128 %}
+; in imaging mode (and JIT mode from Julia 1.14.0-rc1 on), the GC stack found through the image's
 ; (the runtime's) variables
 ; RUN: opt -passes='jl-lower-ptls<imaging;tls-elf-support=yes;task-gcstack=152;task-ptls=168;tls-safepoint=16;tls-gc-state=25>' -S %t/or-new-imaging.ll | FileCheck %t/or-new-imaging.ll
-; RUN: %if julia-ge-1.15 %{ opt -passes='jl-lower-ptls<tls-elf-support=yes;task-gcstack=192;task-ptls=208;tls-safepoint=16;tls-gc-state=128>' -S %t/or-new-imaging.ll | FileCheck %t/or-new-imaging.ll %}
+; RUN: %if dialect.ptls_jit_getter=slots %{ opt -passes='jl-lower-ptls<tls-elf-support=yes;task-gcstack=192;task-ptls=208;tls-safepoint=16;tls-gc-state=128>' -S %t/or-new-imaging.ll | FileCheck %t/or-new-imaging.ll %}
 
 ; uses that the pass can't lower are rejected before it changes anything
 ; RUN: not opt -passes='jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>' -S %t/errors.ll 2>&1 | FileCheck %t/errors.ll --check-prefix=NONCALL

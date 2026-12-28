@@ -1,8 +1,9 @@
-# Julia 1.15's pipeline (`src/pipeline.cpp` on master at 1.15.0-DEV.1186, d640e14c9e),
+# Julia 1.15's pipeline (`src/pipeline.cpp` on master at 1.15.0-DEV.1554, f8f42f70c9),
 # which is 1.14's except for CancellationLowering, which 1.14 reverted before its release,
-# the forwarding of stores into hoisted loads before IndVarSimplify (#64810), and
-# InstSimplify instead of InstCombine after the loop passes at level 0 (#65388), which
-# 1.14 has only from a build after 1.14.0-beta2 on.
+# the forwarding of stores into hoisted loads before IndVarSimplify (#64810), and two
+# changes that 1.14 has only from a build after 1.14.0-beta2 on: InstSimplify instead of
+# InstCombine after the loop passes at level 0 (#65388), and CVP before the early
+# JumpThreading (#65654).
 
 aggressive_simplifycfg(::Recipe{15}) = aggressive_simplifycfg(Recipe{14}())
 

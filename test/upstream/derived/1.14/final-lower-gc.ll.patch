@@ -1,6 +1,6 @@
 --- a/final-lower-gc.ll
 +++ b/final-lower-gc.ll
-@@ -34,11 +34,11 @@
+@@ -32,11 +32,11 @@
  ; OPAQUE-NEXT: store ptr %gcframe, ptr [[GCFRAME_SLOT]], align 8
    call void @julia.push_gc_frame({} addrspace(10)** %gcframe, i32 2)
    %aboxed = call {} addrspace(10)* @ijl_box_int64(i64 signext %a)

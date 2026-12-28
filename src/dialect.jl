@@ -215,10 +215,10 @@ struct Dialect
     "How the JIT calls the GC stack getter when it can't read the thread pointer:
     `:address` (the getter's address in the process, with its key on Darwin; Julia 1.13
     and older), `:resolved` (the symbol `jl_get_pgcstack_resolved`, and the
-    `tls_getters` option that always calls it; 1.14), or `:slots` (JIT code is lowered
-    like image code, through the runtime's variables `jl_pgcstack_func_slot`,
-    `jl_pgcstack_key_slot` and `jl_image_tls_offset`, which it declares; 1.15 and
-    later)."
+    `tls_getters` option that always calls it; 1.14 up to 1.14.0-beta2), or `:slots` (JIT
+    code is lowered like image code, through the runtime's variables
+    `jl_pgcstack_func_slot`, `jl_pgcstack_key_slot` and `jl_image_tls_offset`, which it
+    declares; 1.14.0-rc1 and later; JuliaLang/julia#64648)."
     ptls_jit_getter::Symbol
     "Whether code for RISC-V can read the thread pointer (`tp`), as the runtime supports
     RISC-V (Julia 1.12 and later; JuliaLang/julia#56105)."
@@ -254,6 +254,11 @@ struct Dialect
     (`!julia.reset_region`) use the runtime's `*_reset_safe` functions (Julia 1.15 and
     later)."
     gc_alloc_reset_safe::Bool
+    "Whether the results of the runtime's functions that allocate objects or adopt threads
+    are declared `noundef` (Julia 1.15 and later). With MemorySanitizer, `noundef` decides
+    how the shadow of a result is passed, so a declaration has to match how the runtime
+    was built."
+    runtime_noundef_results::Bool
 
     # policies
     "DemoteFloat16 policies, see [`JuliaIR.Dialect`](@ref)."
@@ -357,7 +362,10 @@ function Dialect(julia::VersionNumber; fp16::Symbol=:auto, bf16::Symbol=:auto,
                             "ijl_adopt_thread",
         ptls_image_offset_slot = minor >= v"1.14" ? "jl_image_tls_offset" :
                                  "jl_tls_offset",
-        ptls_jit_getter = minor >= v"1.15" ? :slots : minor == v"1.14" ? :resolved : :address,
+        # (the build of release-1.14 with the backport, aa08d7f08c; see
+        # `INSTSIMPLIFY_AT_LEVEL_0`)
+        ptls_jit_getter = since(v"1.15", v"1.14.0-beta2.159") ? :slots :
+                          minor == v"1.14" ? :resolved : :address,
         ptls_riscv_tp = minor >= v"1.12",
         ptls_exit_safepoint = minor >= v"1.12",
         ptls_image_offset_none = minor >= v"1.14" ? -1 : 0,
@@ -367,6 +375,7 @@ function Dialect(julia::VersionNumber; fp16::Symbol=:auto, bf16::Symbol=:auto,
         gc_alloc_entry_points = minor == v"1.10" ? :pool :
                                 minor == v"1.11" ? :pool_instrumented : :small,
         gc_alloc_reset_safe = minor >= v"1.15",
+        runtime_noundef_results = minor >= v"1.15",
         fp16,
         bf16,
         gc_barrier)

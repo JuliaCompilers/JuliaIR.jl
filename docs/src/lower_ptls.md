@@ -7,7 +7,7 @@ of the GC stack depends on the function and compilation mode.
 
 - **Argument.** Use the `swiftself` argument through Julia 1.12 or the argument
   with the `gcstack` attribute since Julia 1.13.
-- **JIT through Julia 1.14.** For ELF TLS with a known offset (`jl_tls_offset`
+- **JIT through Julia 1.14.0-beta2.** For ELF TLS with a known offset (`jl_tls_offset`
   other than -1), read the thread pointer and load at that offset. Julia 1.14
   also loads directly on AArch64 macOS, using the pthread key to index the array
   at `tpidrro_el0`. Other targets call the runtime getter. Through Julia 1.13
@@ -18,7 +18,7 @@ of the GC stack depends on the function and compilation mode.
   in Julia 1.14). Where direct access is possible, use the offset if available
   and fall back to the getter otherwise. The missing offset changed from 0 to -1
   in Julia 1.14 because 0 is valid on RISC-V.
-- **JIT since Julia 1.15.** Use the imaging strategy and link to variables in the
+- **JIT since Julia 1.14.0-rc1.** Use the imaging strategy and link to variables in the
   runtime (JuliaLang/julia#64648). The code can run in another process.
 
 For `julia.get_pgcstack_or_new`, the code then checks whether the thread has a GC stack
@@ -41,7 +41,7 @@ argument.
 | `imaging` | `imaging` | imaging mode instead of JIT mode |
 | `tls-getters` | `tls_getters` | always call the getter in JIT mode (Julia 1.14 and later, like the C++) |
 | `tls-elf-support=yes\|no` | `tls_elf_support` (`true` or `false`) | whether the runtime uses ELF TLS (imaging mode; from Julia 1.14 on also JIT mode, outside Darwin) |
-| `tls-offset=N` | `tls_offset` | the GC stack's offset from the thread pointer, or -1 (JIT mode, up to 1.14) |
+| `tls-offset=N` | `tls_offset` | the GC stack's offset from the thread pointer, or -1 (JIT mode, up to 1.14.0-beta2) |
 | `pgcstack-getter=0x...` | `pgcstack_getter` | the getter's address in the process (JIT mode, up to 1.13) |
 | `pgcstack-key=0x...` | `pgcstack_key` | the key of the GC stack's thread-local variable (Darwin) |
 | `task-gcstack=N`, `task-ptls=N`, `tls-safepoint=N`, `tls-gc-state=N` | same, with `_` | the offsets of the task and thread-local state fields (`julia.get_pgcstack_or_new`) |
@@ -62,8 +62,9 @@ The differences between versions are fields of `JuliaIR.Dialect`:
 | the GC stack argument (`ptls_stack_argument`) | `swiftself` | `swiftself` | `swiftself` | `"gcstack"` | `"gcstack"` |
 | RISC-V's thread pointer (`ptls_riscv_tp`) | no | no | yes | yes | yes |
 | thread adoption (`ptls_adopt_thread`) | `ijl_adopt_thread` | `ijl_adopt_thread` | `ijl_autoinit_and_adopt_thread` | same | same |
+| the result of thread adoption is `noundef` (`runtime_noundef_results`) | no | no | no | no | from 1.15 on |
 | the image's TLS offset (`ptls_image_offset_slot`) | `jl_tls_offset` | same | same | same | `jl_image_tls_offset` |
-| the JIT getter (`ptls_jit_getter`) | address | address | address | address | `jl_get_pgcstack_resolved` (1.14); the runtime's variables, like imaging mode (1.15) |
+| the JIT getter (`ptls_jit_getter`) | address | address | address | address | `jl_get_pgcstack_resolved` (up to 1.14.0-beta2); the runtime's variables, like imaging mode (from 1.14.0-rc1 on, JuliaLang/julia#64648) |
 | the image's TLS offset when there is none (`ptls_image_offset_none`) | 0 | 0 | 0 | 0 | -1 |
 | the thread pointer on Darwin (`ptls_darwin_tls`) | where ELF TLS is used | same | same | same | AArch64 only, through the pthread keys |
 | entry safepoint condition (`gc_state_condition`) | `and` | `or` | `old != new` | `old != new` | `old != new` |

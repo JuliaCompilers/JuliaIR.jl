@@ -130,7 +130,7 @@ apply fixes from newer Julia versions wherever the same rules hold.
   data layout. The `Memory` header and GC pool limit also use the target layout,
   including in LateLowerGCFrame and CancellationLowering.
 - The port handles zero-sized fields and keeps `memset` writes that start in a gap
-  before a retained field. It clears whole stack allocations with references unless
+  before a retained field (JuliaLang/julia#66184). It clears whole stack allocations with references unless
   marked uninitialized. This matters since Julia 1.13.4 stopped emitting some null
   stores (JuliaLang/julia#60924, #65612).
 - The escape analysis includes Julia 1.13's fixes for disjoint fields, references,
@@ -147,7 +147,8 @@ apply fixes from newer Julia versions wherever the same rules hold.
   leaves and skips uses of constant data. It overloads `llvm.memset` on the length
   type and preserves `llvm.memset.inline`.
 - RemoveNI removes the first `ni:` component even at the start of the layout.
-- GCInvariantVerifier checks vectors of pointers on every version (#54113) and
+- GCInvariantVerifier checks vectors of pointers on every version (#54113), allows
+  loads of derived pointers from constant memory (JuliaLang/julia#65389) and
   reports violations together in a [`JuliaIR.GCInvariantError`](@ref).
   `jlopt` prints the error and aborts like `opt`.
 

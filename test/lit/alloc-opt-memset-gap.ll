@@ -24,3 +24,20 @@ define i64 @memset_gap() {
   %sum = add i64 %a, %b
   ret i64 %sum
 }
+
+; A memset that sets only a part of a reference keeps the object from being split
+; (JuliaLang/julia#66184).
+; CHECK-LABEL: @memset_partial_ref(
+; CHECK: call {{.*}}@julia.gc_alloc_obj(
+; CHECK: call void @llvm.memset.p11.i64({{.*}}, i8 0, i64 12, i1 false)
+define ptr addrspace(10) @memset_partial_ref(ptr addrspace(10) %x) {
+  %pgcstack = call ptr @julia.get_pgcstack()
+  %obj = call ptr addrspace(10) @julia.gc_alloc_obj(ptr %pgcstack, i64 24, ptr addrspace(10) @tag)
+  %base = addrspacecast ptr addrspace(10) %obj to ptr addrspace(11)
+  %gap = getelementptr inbounds i8, ptr addrspace(11) %base, i64 8
+  %ref = getelementptr inbounds i8, ptr addrspace(11) %base, i64 16
+  store ptr addrspace(10) %x, ptr addrspace(11) %ref
+  call void @llvm.memset.p11.i64(ptr addrspace(11) %gap, i8 0, i64 12, i1 false)
+  %y = load ptr addrspace(10), ptr addrspace(11) %ref
+  ret ptr addrspace(10) %y
+}

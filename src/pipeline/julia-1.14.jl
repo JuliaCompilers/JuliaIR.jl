@@ -1,5 +1,6 @@
-# Julia 1.14's pipeline (`src/pipeline.cpp` at v1.14.0-beta1), and the backport of
-# InstSimplify instead of InstCombine after the loop passes at level 0 (#65388).
+# Julia 1.14's pipeline (`src/pipeline.cpp` at v1.14.0-beta1), and the backports of
+# InstSimplify instead of InstCombine after the loop passes at level 0 (#65388) and of CVP
+# before the early JumpThreading (#65654).
 
 # The first build of Julia's release-1.14 branch with the backport of #65388 (c8c00b9a26),
 # which came after 1.14.0-beta2 and before the next prerelease. A build of a release branch
@@ -8,6 +9,9 @@
 # c8c00b9a26 is `git rev-list --count v1.14.0-beta2..c8c00b9a26`, 81. Later prereleases
 # (`1.14.0-beta3`, `1.14.0-rc1`) and releases sort after it, and have it too.
 const INSTSIMPLIFY_AT_LEVEL_0 = v"1.14.0-beta2.81"
+
+# The same for the backport of #65654 (bc61e47123).
+const CVP_BEFORE_JUMP_THREADING = v"1.14.0-beta2.149"
 
 aggressive_simplifycfg(::Recipe{14}) = aggressive_simplifycfg(Recipe{13}())
 
@@ -58,6 +62,11 @@ function early_optimization!(mpm, p::JuliaPipeline, ::Recipe{14})
                 add!(fpm, EarlyCSEPass(; memssa=true))
                 add!(fpm, InstCombinePass())
                 add!(fpm, AggressiveInstCombinePass())
+                # JumpThreading doesn't use the facts that hold on the edges into a phi,
+                # which CVP adds to the incoming values: with them, the empty case of a
+                # reversed range skips its loop, which can then be vectorized
+                has_change(p.julia, p.minor, v"1.15", CVP_BEFORE_JUMP_THREADING) &&
+                    add!(fpm, CorrelatedValuePropagationPass())
                 add!(fpm, JumpThreadingPass())
                 add!(fpm, CorrelatedValuePropagationPass())
                 add!(fpm, ReassociatePass())

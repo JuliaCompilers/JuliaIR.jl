@@ -76,7 +76,8 @@ mutable struct State
     live_sets::Vector{BitSet}
     live_if_live_out::Vector{Vector{Int}}
     callee_roots::Vector{Vector{Int}}
-    # allocas that are sunk into the GC frame, with their number of roots, in order
+    # allocas that are sunk into the GC frame, in the order that the local scan discovers
+    # them (JuliaLang/julia#65817), with their number of roots
     array_allocas::Vector{Instruction}
     array_alloca_roots::Dict{Value,Int}
     tracked_stores::Vector{Tuple{Instruction,Int}}
@@ -447,6 +448,8 @@ function number_base!(p::LateLowerGCFrame, S::State, @nospecialize(cur::Value))
         number = -1  # rooted in the parent
     elseif !is_special_ptr(cur.value_type)
         number = -1  # externally rooted somehow, hopefully
+    elseif cur isa LLVM.LoadInst && is_derived_load_from_const_memory(cur)
+        number = -2  # permanently rooted
     elseif cur isa LLVM.SelectInst && !is_tracked_value(cur)
         lift_select!(p, S, cur)
         return S.all_ptr_numbering[cur]
@@ -1222,7 +1225,7 @@ function scan_instruction!(p::LateLowerGCFrame, S::State, BBS::BBState,
             push!(refined_ptr, task_local[] ? -1 : -2)
             refined_globally = true
         end
-        if !has_loaded_ty(ty)
+        if !has_loaded_ty(ty) && !is_derived_load_from_const_memory(inst)
             if maybe_note_def!(p, S, BBS, inst, refined_ptr) && !refined_globally
                 BBS.first_safepoint_after_first_def = BBS.first_safepoint
             end
@@ -1748,14 +1751,7 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
             LLVM.name!(address, name)
         end
     end
-    # The C++ iterates over a hash map keyed by the allocas' addresses, which roughly
-    # follows the order in which they were created; this uses their order in the function.
-    position = Dict{Value,Int}()
-    for (i, inst) in enumerate(entry.instructions)
-        inst isa LLVM.AllocaInst && (position[inst] = i)
-    end
-    array_allocas = sort(S.array_allocas; by=ai -> get(position, ai, typemax(Int)))
-    for ai in array_allocas
+    for ai in S.array_allocas
         n = S.array_alloca_roots[ai]
         replace_alloca(ai)
         alloca_slot += n
