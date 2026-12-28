@@ -397,13 +397,7 @@ function annotate_module_clones(mod::LLVM.Module, am, targets::Vector{MultiVersi
     subtarget_cloned = falses(length(orig_funcs))
 
     # the call graph between the definitions, computed when a target needs it
-    graph = nothing
-    function call_graph()
-        graph === nothing || return graph
-        index = Dict(f => j for (j, f) in enumerate(orig_funcs))
-        graph = [unique!([index[c] for c in callees(f)]) for f in orig_funcs]
-        return graph
-    end
+    children = nothing
 
     for i in 2:ntargets
         if targets[i].clone_all
@@ -413,7 +407,10 @@ function annotate_module_clones(mod::LLVM.Module, am, targets::Vector{MultiVersi
         mask = clone_mask(targets[i].clone)
         selected = [infos[j] & mask != 0 for j in eachindex(orig_funcs)]
         if any(selected)
-            children = call_graph()
+            if children === nothing
+                index = Dict(f => j for (j, f) in enumerate(orig_funcs))
+                children = [unique!([index[c] for c in callees(f)]) for f in orig_funcs]
+            end
             changed = true
             while changed
                 changed = false

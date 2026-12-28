@@ -1700,15 +1700,9 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
     alloca_slot = GC_FRAME_HEADER_SLOTS
     frame_align = JL_SMALL_BYTE_ALIGNMENT
     ptrsize = pointer_size(p.gc)
-    function replace_alloca(ai::Instruction)
-        # preserve both the alloca's alignment and its offset within the frame
-        align = Int(LLVM.alignment(ai))
-        frame_align = max(frame_align, align)
-        slots = align ÷ ptrsize
-        slots > 1 && (alloca_slot = cld(alloca_slot, slots) * slots)
+    function replace_alloca(ai::Instruction, slot::Int)
         position!(builder, LLVM.after(gcframe))
         builder.debug_location = nothing
-        slot = alloca_slot - GC_FRAME_HEADER_SLOTS
         slot_address = gc_frame_slot!(p, gcframe, slot, "")
         name = LLVM.name(ai)
         # lifetime intrinsics no longer apply
@@ -1753,7 +1747,12 @@ function place_roots_and_update_calls!(p::LateLowerGCFrame, colors::Vector{Int},
     end
     for ai in S.array_allocas
         n = S.array_alloca_roots[ai]
-        replace_alloca(ai)
+        # preserve both the alloca's alignment and its offset within the frame
+        align = Int(LLVM.alignment(ai))
+        frame_align = max(frame_align, align)
+        slots = align ÷ ptrsize
+        slots > 1 && (alloca_slot = cld(alloca_slot, slots) * slots)
+        replace_alloca(ai, alloca_slot - GC_FRAME_HEADER_SLOTS)
         alloca_slot += n
     end
     for (si, count) in S.tracked_stores

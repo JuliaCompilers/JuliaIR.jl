@@ -597,7 +597,6 @@ function move_to_stack!(opt::AllocOpt, orig::Instruction, sz::Int, has_ref::Bool
 
     # replace the uses of `orig_i` (derived from the allocation) by `new_i` (derived from
     # the stack memory); both are pointers, `new_i` in the alloca address space
-    stack = Tuple{Instruction,Instruction}[]
     simple_replace(orig_i, new_i) = begin
         if isempty(orig_i.uses)
             orig_i == orig || erase_inst!(opt, orig_i)
@@ -611,14 +610,13 @@ function move_to_stack!(opt::AllocOpt, orig::Instruction, sz::Int, has_ref::Bool
         return false
     end
     simple_replace(orig, buff) && return
-    cur = (orig, buff)
+    stack = Tuple{Instruction,Instruction}[(orig, buff)]
     function push_frame!(orig_i, new_i)
         simple_replace(orig_i, new_i) && return
-        push!(stack, cur)
-        cur = (orig_i, new_i)
+        push!(stack, (orig_i, new_i))
     end
     function replace!(user::Instruction)
-        orig_i, new_i = cur
+        orig_i, new_i = stack[end]
         if user isa LoadInst || user isa StoreInst || user isa AtomicCmpXchgInst ||
            user isa AtomicRMWInst
             replace_uses!(user, orig_i, new_i)
@@ -668,12 +666,11 @@ function move_to_stack!(opt::AllocOpt, orig::Instruction, sz::Int, has_ref::Bool
             error("unexpected use of an allocation: $(string(user))")
         end
     end
-    while true
-        replace!(first(cur[1].users))
-        while isempty(cur[1].uses)
-            cur[1] == orig || erase_inst!(opt, cur[1])
-            isempty(stack) && return
-            cur = pop!(stack)
+    while !isempty(stack)
+        replace!(first(stack[end][1].users))
+        while !isempty(stack) && isempty(stack[end][1].uses)
+            top = pop!(stack)[1]
+            top == orig || erase_inst!(opt, top)
         end
     end
 end
@@ -683,18 +680,16 @@ function remove_alloc!(opt::AllocOpt, orig::Instruction)
     tag = orig.arguments[3]
     push!(opt.removed, orig)
     isempty(orig.uses) && return
-    stack = Instruction[]
-    cur = orig
+    stack = Instruction[orig]
     function push_frame!(orig_i)
         if isempty(orig_i.uses)
             erase_inst!(opt, orig_i)
             return
         end
-        push!(stack, cur)
-        cur = orig_i
+        push!(stack, orig_i)
     end
     function remove!(user::Instruction)
-        orig_i = cur
+        orig_i = stack[end]
         if user isa StoreInst
             # all stores are dead; the stored value may be an allocation that can now be
             # optimized
@@ -724,12 +719,11 @@ function remove_alloc!(opt::AllocOpt, orig::Instruction)
             error("unexpected use of an allocation: $(string(user))")
         end
     end
-    while true
-        remove!(first(cur.users))
-        while isempty(cur.uses)
-            cur == orig || erase_inst!(opt, cur)
-            isempty(stack) && return
-            cur = pop!(stack)
+    while !isempty(stack)
+        remove!(first(stack[end].users))
+        while !isempty(stack) && isempty(stack[end].uses)
+            top = pop!(stack)
+            top == orig || erase_inst!(opt, top)
         end
     end
 end
@@ -832,19 +826,17 @@ function split_on_stack!(opt::AllocOpt, orig::Instruction)
     end
 
     isempty(orig.uses) && (finish_split!(opt, slots); return)
-    stack = Tuple{Instruction,UInt32}[]
-    cur = (orig, UInt32(0))
+    stack = Tuple{Instruction,UInt32}[(orig, UInt32(0))]
     function push_frame!(orig_i, offset)
         if isempty(orig_i.uses)
             erase_inst!(opt, orig_i)
             return
         end
-        push!(stack, cur)
-        cur = (orig_i, offset)
+        push!(stack, (orig_i, offset))
     end
     function replace!(use::Use)
         user = use.user
-        orig_i, offset = cur
+        orig_i, offset = stack[end]
         if user isa LoadInst
             slot = slots[find_slot(offset)]
             position_at!(opt, user)
@@ -983,17 +975,14 @@ function split_on_stack!(opt::AllocOpt, orig::Instruction)
             error("unexpected use of an allocation: $(string(user))")
         end
     end
-    while true
-        replace!(first(cur[1].uses))
-        while isempty(cur[1].uses)
-            cur[1] == orig || erase_inst!(opt, cur[1])
-            if isempty(stack)
-                finish_split!(opt, slots)
-                return
-            end
-            cur = pop!(stack)
+    while !isempty(stack)
+        replace!(first(stack[end][1].uses))
+        while !isempty(stack) && isempty(stack[end][1].uses)
+            top = pop!(stack)[1]
+            top == orig || erase_inst!(opt, top)
         end
     end
+    finish_split!(opt, slots)
 end
 
 # promote the reference slots to registers, one at a time like C++, so that GC frame
