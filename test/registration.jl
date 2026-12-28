@@ -662,4 +662,53 @@ end
     end
 end
 
+@testset "invalidation" begin
+    # Packages add methods to functions like `convert`, `show(::IO, ::Type)` and `>=` for
+    # their own types. Loading them first shouldn't invalidate the constructors of passes,
+    # and with them the precompiled code of compilers that build pipelines of passes.
+    script = raw"""
+        using JuliaIR
+
+        functions = [
+            "option" => ((types, x) -> JuliaIR.option(types[1], x), (Vector{Any}, Vector{Int})),
+            "AllocOptPass" => (() -> JuliaIR.AllocOptPass(), ()),
+            "AllocOptPass (port)" => (() -> JuliaIR.AllocOptPass(; ports=true), ()),
+            "GCInvariantVerifierPass" =>
+                (strong -> JuliaIR.GCInvariantVerifierPass(; strong), (Bool,)),
+            "LowerPTLSPass" => (imaging -> JuliaIR.LowerPTLSPass(; imaging), (Bool,)),
+        ]
+        function isvalid_code((f, types))
+            mi = only(Base.specializations(only(methods(f, types))))
+            isdefined(mi, :cache) || return false
+            code = mi.cache
+            while code.max_world != typemax(UInt)
+                isdefined(code, :next) || return false
+                code = code.next
+            end
+            return true
+        end
+        for (name, (f, types)) in functions
+            precompile(f, types) && isvalid_code((f, types)) || error("$name does not compile")
+        end
+
+        struct Foo <: Real end
+        invalidated = String[]
+        for (what, def) in [
+                "convert" => :(Base.convert(::Type{String}, ::Foo) = ""),
+                "show" => :(Base.show(io::IO, ::Type{Foo}) = print(io, "Foo")),
+                ">=" => :(Base.:(>=)(::Foo, ::Integer) = false)]
+            eval(def)
+            for (name, f) in functions
+                (name in invalidated || isvalid_code(f)) && continue
+                println(stderr, "$name is invalidated by $what")
+                push!(invalidated, name)
+            end
+        end
+        exit(isempty(invalidated) ? 0 : 1)
+        """
+    cmd = `$(Base.julia_cmd()) --code-coverage=none --startup-file=no
+           --project=$(Base.active_project()) -e $script`
+    @test success(pipeline(cmd; stdout, stderr))
+end
+
 end
