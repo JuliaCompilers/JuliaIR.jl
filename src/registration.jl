@@ -164,22 +164,21 @@ function check_value(spec::OptionSpec, @nospecialize(value), what)
     return
 end
 
+# `v` as a value of type `S`, or unchanged if that isn't possible without losing anything
+convert_value(S::Union{Type{Int},Type{UInt}}, v::Integer) =
+    typemin(S) <= v <= typemax(S) ? S(v) : v
+convert_value(::Type{UInt}, v::Ptr) = UInt(v)
+convert_value(::Type{String}, v::AbstractString) = String(v)
+convert_value(::Type{S}, v::AbstractVector) where {S<:AbstractVector} =
+    all(x -> x isa eltype(S), v) ? convert(S, collect(v)) : v
+convert_value(::Type, v) = v
+
 # a keyword argument for an option, converted to the option's type
 function convert_option(spec::OptionSpec, @nospecialize(v), what)
     S = nonnothing(spec.type)
-    value = if v === nothing || v isa S
-        v
-    elseif (S === Int || S === UInt) && v isa Integer && typemin(S) <= v <= typemax(S)
-        S(v)
-    elseif S === UInt && v isa Ptr
-        UInt(v)
-    elseif S === String && v isa AbstractString
-        String(v)
-    elseif S <: AbstractVector && v isa AbstractVector && all(x -> x isa eltype(S), v)
-        convert(S, collect(v))
-    else
-        v
-    end
+    # neither type is known when inferring this. without the barrier, callers depend on
+    # the methods of `Int`, `all`, etc. that packages add for their own types.
+    value = v === nothing || v isa S ? v : Base.inferencebarrier(convert_value)(S, v)
     check_value(spec, value, what)
     return value
 end
@@ -256,7 +255,9 @@ function parse_options(str::AbstractString; fp16::Symbol=:auto, bf16::Symbol=:au
                        gc_barrier::Symbol=:stock, options::NamedTuple=(;),
                        values::NamedTuple=option_defaults(option_specs(options)))
     specs = option_specs(options)
-    given = Dict{Symbol,Any}(pairs(values))
+    # (not `pairs(values)`: on Julia 1.11 to 1.13, packages that define `show(::IO, ::Type)`
+    # for their types would invalidate this)
+    given = Dict{Symbol,Any}(zip(keys(values), values))
     seen = Set{Symbol}()
     for opt in split(str, ';'; keepempty=false)
         key, value = if occursin('=', opt)

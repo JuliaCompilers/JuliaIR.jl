@@ -711,4 +711,53 @@ end
     @test success(pipeline(cmd; stdout, stderr))
 end
 
+@testset "invalidation of register!" begin
+    # The same for registering the ports. This parses the options of each pass, whose types
+    # aren't inferred, so check that registering them again doesn't compile anything, rather
+    # than only that `register!` itself is still valid.
+    script = raw"""
+        using JuliaIR, LLVM
+
+        # (registrations with options aren't cached)
+        const options = Dict{String,NamedTuple}(
+            "jl-cpu-features" => (; target_cpu=SubString("haswell")))
+        register() = @dispose pb=LLVM.PassBuilder() begin
+            JuliaIR.register!(pb; ports=true, options)
+        end
+        function compile_time()
+            Base.cumulative_compile_timing(true)
+            start = first(Base.cumulative_compile_time_ns())
+            # (also so that `register` isn't compiled with this function, before the start)
+            Base.invokelatest(register)
+            stop = first(Base.cumulative_compile_time_ns())
+            Base.cumulative_compile_timing(false)
+            return stop - start
+        end
+        compile_time()
+        compile_time() == 0 || error("registering the ports always compiles code")
+
+        struct Foo <: Real end
+        struct MyInt <: Integer end
+        struct MyVec <: AbstractVector{Int} end
+        success = true
+        for (what, def) in [
+                "Int" => :(Base.Int(::MyInt) = 0),
+                "UInt" => :(Base.UInt(::MyInt) = UInt(0)),
+                "all" => :(Base.all(f::Function, ::MyVec) = true),
+                "convert" => :(Base.convert(::Type{String}, ::Foo) = ""),
+                "show" => :(Base.show(io::IO, ::Type{Foo}) = print(io, "Foo")),
+                ">=" => :(Base.:(>=)(::Foo, ::Integer) = false)]
+            eval(def)
+            time = compile_time()
+            time == 0 && continue
+            println(stderr, "registering the ports takes $(time / 1e6) ms to compile after defining $what")
+            global success = false
+        end
+        exit(success ? 0 : 1)
+        """
+    cmd = `$(Base.julia_cmd()) --code-coverage=none --startup-file=no
+           --project=$(Base.active_project()) -e $script`
+    @test success(pipeline(cmd; stdout, stderr))
+end
+
 end

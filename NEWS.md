@@ -4,6 +4,8 @@
 
 - The constructors of passes are no longer invalidated by packages that add methods to
   `convert(::Type{String}, x)`, `show(::IO, ::Type)` or `>=` for their own types.
+- `JuliaIR.register!` is no longer invalidated by packages that add methods to `Int`,
+  `UInt`, `all` or `show(::IO, ::Type)` for their own types.
 - Support Julia 1.14.0-rc1 and later: LowerPTLS reads the GC stack through the runtime's
   variables in JIT mode (JuliaLang/julia#64648), and CorrelatedValuePropagation also runs
   before the early JumpThreading (JuliaLang/julia#65654).
