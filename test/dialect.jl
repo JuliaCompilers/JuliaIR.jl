@@ -101,6 +101,9 @@ end
     @test (d13.ptls_image_offset_slot, dm.ptls_image_offset_slot) ==
           ("jl_tls_offset", "jl_image_tls_offset")
     @test map(d -> d.ptls_jit_getter, (d13, d14, dm)) == (:address, :resolved, :slots)
+    @test map(v -> Dialect(v).ptls_jit_getter,
+              (v"1.14.0-beta2", v"1.14.0-beta2.158", v"1.14.0-beta2.159", v"1.14.0-rc1",
+               v"1.14.0")) == (:resolved, :resolved, :slots, :slots, :slots)
     @test !d11.ptls_riscv_tp && d12.ptls_riscv_tp
     @test !d11.ptls_exit_safepoint && d12.ptls_exit_safepoint
     @test (d13.ptls_image_offset_none, d14.ptls_image_offset_none) == (0, -1)

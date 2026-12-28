@@ -1109,7 +1109,7 @@ end
             declare void @use(ptr)""")
         @test pa == PreservedAnalyses(AllAnalyses)
         # the GC stack through the thread pointer, or the getter: the CFG is unchanged
-        # (from Julia 1.15 on, which chooses at run time, only with the getter)
+        # (from Julia 1.14.0-rc1 on, which chooses at run time, only with the getter)
         pa, out = lower(ir(get_ir), dialect.ptls_jit_getter === :slots ?
                                     "tls-elf-support=no" : "tls-offset=-8;tls-elf-support=yes")
         @test pa == PreservedAnalyses(CFGAnalyses)
