@@ -38,10 +38,11 @@ decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 julia = ["1.14"]
 side = "both"
 canonicalize = "frame slots"
-reason = "the frame slots of allocas and sret roots are in the order of the function; the C++ orders them by address (a pointer-keyed map), so its order changes between runs"
+reason = "the frame slots of allocas and sret roots are in the order of their discovery, as from Julia 1.15 on (JuliaLang/julia#65817); the C++ of 1.14 orders them by address (a pointer-keyed map), so its order changes between runs"
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [[LateLowerGCFrame]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc.ll"
 side = "both"
 canonicalize = "overaligned padding fixture"
@@ -90,6 +91,7 @@ decision = "docs/src/late_lower_gc_frame.md: Input contract"
 # these are those whose rewrite differs once the whole pipeline ran.
 
 [["julia<level=0>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc-s*.ll"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -97,6 +99,7 @@ reason = "as LateLowerGCFrame's: the C++ orders the frame slots of allocas by ad
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=1>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc-s*.ll"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -104,6 +107,7 @@ reason = "as LateLowerGCFrame's: the C++ orders the frame slots of allocas by ad
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=2>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc-s*.ll"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -111,6 +115,7 @@ reason = "as LateLowerGCFrame's: the C++ orders the frame slots of allocas by ad
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=3>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc-s*.ll"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -118,6 +123,7 @@ reason = "as LateLowerGCFrame's: the C++ orders the frame slots of allocas by ad
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=0>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc.ll"
 side = "both"
 canonicalize = "without overaligned padding fixture"
@@ -125,6 +131,7 @@ reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_p
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=1>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc.ll"
 side = "both"
 canonicalize = "without overaligned padding fixture"
@@ -132,6 +139,7 @@ reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_p
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=2>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc.ll"
 side = "both"
 canonicalize = "without overaligned padding fixture"
@@ -139,6 +147,7 @@ reason = "as for late-lower-gc-s*.ll: the over-aligned frame of overaligned_gc_p
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=3>"]]
+julia = ["1.14"]
 input = "llvmpasses/late-lower-gc.ll"
 side = "both"
 canonicalize = "without overaligned padding fixture"
@@ -197,6 +206,7 @@ reason = "as above: the metadata the C++ drops renumbers the other nodes"
 decision = "RemoveJuliaAddrspaces deviation D3 (docs/src/remove_addrspaces.md)"
 
 [["julia<level=0>"]]
+julia = ["1.14"]
 input = "corpus/*push*"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -204,6 +214,7 @@ reason = "as for late-lower-gc-s*.ll: the C++ orders the frame slots of the root
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=1>"]]
+julia = ["1.14"]
 input = "corpus/*push*"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -211,6 +222,7 @@ reason = "as for late-lower-gc-s*.ll: the C++ orders the frame slots of the root
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=2>"]]
+julia = ["1.14"]
 input = "corpus/*push*"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
@@ -218,6 +230,7 @@ reason = "as for late-lower-gc-s*.ll: the C++ orders the frame slots of the root
 decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [["julia<level=3>"]]
+julia = ["1.14"]
 input = "corpus/*push*"
 side = "cpp"
 accept = '^  %\d+ = alloca (ptr, i32 \d+|\[\d+ x ptr\])'
