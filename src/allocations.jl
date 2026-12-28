@@ -121,6 +121,8 @@ mutable struct AllocUseInfo
     # fields by offset, sorted
     offsets::Vector{UInt32}
     fields::Vector{Field}
+    # the offset and size of each memset, which isn't in `fields`
+    memsets::Vector{Tuple{UInt32,UInt32}}
     # a completely unknown use
     escaped::Bool
     # the address is leaked to functions that don't care where the object is allocated
@@ -150,8 +152,9 @@ mutable struct AllocUseInfo
 end
 
 AllocUseInfo() = AllocUseInfo(Set{Instruction}(), Instruction[], Instruction[], UInt32[],
-                              Field[], false, false, false, false, false, false, false,
-                              false, false, false, 0, false, false, false)
+                              Field[], Tuple{UInt32,UInt32}[], false, false, false, false,
+                              false, false, false, false, false, false, 0, false, false,
+                              false)
 
 function Base.empty!(info::AllocUseInfo)
     empty!(info.uses)
@@ -159,6 +162,7 @@ function Base.empty!(info::AllocUseInfo)
     empty!(info.preserves)
     empty!(info.offsets)
     empty!(info.fields)
+    empty!(info.memsets)
     info.escaped = info.addrescaped = info.hasload = info.haspreserve = false
     info.refload = info.refstore = info.hastypeof = info.hasunknownmem = false
     info.returned = info.haserror = false
@@ -166,6 +170,13 @@ function Base.empty!(info::AllocUseInfo)
     info.has_unknown_objref = info.has_unknown_objrefaggr = info.has_unknown_unboxed = false
     return info
 end
+
+# whether a memset sets only a part of the field at `offset` (`hasPartialMemset`)
+has_partial_memset(info::AllocUseInfo, offset, size) =
+    any(info.memsets) do (start, len)
+        start < offset + size && start + len > offset &&
+            (start > offset || start + len < offset + size)
+    end
 
 # Print what the escape analysis found, like `AllocUseInfo::dump` (for remarks). Uses are
 # listed in the order they were found.
@@ -375,6 +386,8 @@ function escape_analysis!(info::AllocUseInfo, alloc::Instruction, fns::JuliaFunc
                            !(val isa ConstantInt) ||
                            convert(UInt64, len) >= typemax(UInt32) - offset
                             info.hasunknownmem = true
+                        else
+                            push!(info.memsets, (offset, convert(UInt64, len) % UInt32))
                         end
                         return true
                     end

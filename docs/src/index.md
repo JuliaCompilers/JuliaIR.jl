@@ -130,7 +130,7 @@ apply fixes from newer Julia versions wherever the same rules hold.
   data layout. The `Memory` header and GC pool limit also use the target layout,
   including in LateLowerGCFrame and CancellationLowering.
 - The port handles zero-sized fields and keeps `memset` writes that start in a gap
-  before a retained field. It clears whole stack allocations with references unless
+  before a retained field (JuliaLang/julia#66184). It clears whole stack allocations with references unless
   marked uninitialized. This matters since Julia 1.13.4 stopped emitting some null
   stores (JuliaLang/julia#60924, #65612).
 - The escape analysis includes Julia 1.13's fixes for disjoint fields, references,
