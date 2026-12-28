@@ -26,16 +26,6 @@
 # `canonicalize = "..."` names a rewrite in run.jl's CANONICALIZATIONS (e.g. "frame
 # slots", which names GC frame slots by their first use and hides their indices).
 
-# The port clears the stack copy of an allocation with references that it moves whole,
-# unless the allocation is uninitialized; the C++ pass leaves it uninitialized (fix in
-# JuliaLang/julia#65612).
-[[AllocOpt]]
-input = "llvmpasses/alloc-opt-unsized.ll"
-side = "port"
-lines = '^  call void @llvm\.memset\.p0\.i64\(ptr align 16 %\d+, i8 0, i64 8000, i1 false\)$|^declare void @llvm\.memset\.p0\.i64\('
-reason = "the port clears the 8000-byte array of references that replaces the allocation; the C++ pass leaves it uninitialized, which makes reading a field that `new` left undefined undefined behavior since Julia 1.13.4 (fix in JuliaLang/julia#65612)"
-decision = "docs/src/index.md: AllocOpt bugs no Julia version has fixed"
-
 [[LateLowerGCFrame]]
 input = "llvmpasses/alloc-opt-gcframe.ll"
 side = "port"
@@ -46,29 +36,6 @@ decision = "docs/src/late_lower_gc_frame.md: Differences with Julia's C++ pass"
 
 [[LateLowerGCFrame]]
 julia = ["1.14"]
-side = "both"
-lines = '^(.*@(?:ijl_gc_(?:pool|small|big)_alloc\w*|ijl_gc_alloc_typed\w*|julia\.gc_alloc_bytes)\(.*\)) #\{ allocsize\(\d\) \}(.*)$'
-replace = '\1\2'
-reason = "the pool and big-object allocators have no `allocsize`, as from Julia 1.14.0-beta2 on: the size they take includes the header before the pointer they return (the C++ of 1.14.0-beta1 and older claims it; here the attribute is all the declaration has; both sides, as a declaration of the input is reused). Nor do `julia.gc_alloc_bytes` and the typed allocator, as from Julia 1.15 on and on release-1.14 after 1.14.0-beta2 (JuliaLang/julia#65504): the type tag precedes the pointer they return, and lowered code reads it through that pointer. LateLowerGCFrame declares `ijl_gc_small_alloc` from Julia 1.12 on and `julia.gc_alloc_bytes`, FinalLowerGC declares and calls the allocators; the pipelines inherit this"
-decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#65204)"
-
-[[LateLowerGCFrame]]
-julia = ["1.14"]
-side = "both"
-lines = '^(.*@(?:ijl_gc_(?:pool|small|big)_alloc\w*|ijl_gc_alloc_typed\w*|julia\.gc_alloc_bytes)\(.*\) #\{.*) allocsize\(\d\)(.*)$'
-replace = '\1\2'
-reason = "as above, where the declaration has other attributes"
-decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#65204)"
-
-[[LateLowerGCFrame]]
-julia = ["1.14"]
-side = "both"
-lines = '^(  %\d+ = call noalias nonnull (?:align \d+ )?)dereferenceable\(\d+\) (ptr(?: addrspace\(10\))? @(?:ijl_gc_(?:pool|small|big)_alloc\w*|julia\.gc_alloc_bytes)\(.*)$'
-replace = '\1\2'
-reason = "as above: in the pipelines, InstCombine derives from the C++'s `allocsize` that a pool allocation is dereferenceable for the size of the pool's objects, which includes the header, and a `julia.gc_alloc_bytes` that is left in the IR (as in late-lower-gc-alloc-zeroing.ll) for its size"
-decision = "docs/src/final_lower_gc.md: Fixes of later Julia versions (JuliaLang/julia#65204)"
-
-[[LateLowerGCFrame]]
 side = "both"
 canonicalize = "frame slots"
 reason = "the frame slots of allocas and sret roots are in the order of the function; the C++ orders them by address (a pointer-keyed map), so its order changes between runs"
