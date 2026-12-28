@@ -161,6 +161,24 @@ end
     end
 end
 
+@testset "early JumpThreading" begin
+    # CVP runs before it from Julia 1.15 on (JuliaLang/julia#65654), and on release-1.14
+    # from the build of its backport on
+    function before_jump_threading(julia)
+        p = JuliaPipeline(JuliaIR.dialect_minor(julia), julia, 2, true, PIPELINE_OPTIONS)
+        mpm = ModulePassManager()
+        JuliaIR.early_optimization!(mpm, p, JuliaIR.recipe(p))
+        text = only(filter(contains("jump-threading"), mpm.passes))
+        return occursin("correlated-propagation,jump-threading,correlated-propagation", text)
+    end
+    for julia in (v"1.10", v"1.13.5", v"1.14.0-beta2", v"1.14.0-beta2.148")
+        @test !before_jump_threading(julia)
+    end
+    for julia in (v"1.14.0-beta2.149", v"1.14.0-rc1", v"1.14.0", v"1.15.0-DEV.1554")
+        @test before_jump_threading(julia)
+    end
+end
+
 @testset "pipeline text" begin
     @test split_pipeline("a,function(b,c<x;y>),d<e,f>") == ["a", "function(b,c<x;y>)", "d<e,f>"]
     @test split_pipeline("a") == ["a"]
