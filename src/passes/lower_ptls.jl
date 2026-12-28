@@ -168,6 +168,8 @@ function declare_like!(p::LowerPTLS, name::String, getter::LLVM.Function)
     for (kind, md) in getter.metadata
         f.metadata[kind] = md
     end
+    p.dialect.runtime_noundef_results &&
+        push!(f.return_attributes, EnumAttribute("noundef"))
     return f
 end
 

@@ -254,6 +254,11 @@ struct Dialect
     (`!julia.reset_region`) use the runtime's `*_reset_safe` functions (Julia 1.15 and
     later)."
     gc_alloc_reset_safe::Bool
+    "Whether the results of the runtime's functions that allocate objects or adopt threads
+    are declared `noundef` (Julia 1.15 and later). With MemorySanitizer, `noundef` decides
+    how the shadow of a result is passed, so a declaration has to match how the runtime
+    was built."
+    runtime_noundef_results::Bool
 
     # policies
     "DemoteFloat16 policies, see [`JuliaIR.Dialect`](@ref)."
@@ -370,6 +375,7 @@ function Dialect(julia::VersionNumber; fp16::Symbol=:auto, bf16::Symbol=:auto,
         gc_alloc_entry_points = minor == v"1.10" ? :pool :
                                 minor == v"1.11" ? :pool_instrumented : :small,
         gc_alloc_reset_safe = minor >= v"1.15",
+        runtime_noundef_results = minor >= v"1.15",
         fp16,
         bf16,
         gc_barrier)

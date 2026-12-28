@@ -225,17 +225,17 @@ declare noalias nonnull ptr addrspace(10) @julia.gc_alloc_bytes(ptr, i64, i64) #
 ; as on Julia 1.10, but with the type tag, and aligned to at least a pointer
 ; CHECK-LABEL: @alloc(
 ; V111: %small = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_pool_alloc_instrumented(ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL:[0-9]+]]
-; SMALL: %small = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_small_alloc(ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL:[0-9]+]]
-; CHECK-NEXT: %empty = call noalias nonnull align 8 ptr addrspace(10) @[[POOLFN:ijl_gc_pool_alloc_instrumented|ijl_gc_small_alloc]](ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL]]
+; SMALL: %small = call noalias {{(noundef )?}}nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_small_alloc(ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL:[0-9]+]]
+; CHECK-NEXT: %empty = call noalias {{(noundef )?}}nonnull align 8 ptr addrspace(10) @[[POOLFN:ijl_gc_pool_alloc_instrumented|ijl_gc_small_alloc]](ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL]]
 ; V111-NEXT: %big = call noalias nonnull align 8 dereferenceable(100000) ptr addrspace(10) @ijl_gc_big_alloc_instrumented(ptr %ptls, i64 100008, i64 1234)
-; SMALL-NEXT: %big = call noalias nonnull align 8 dereferenceable(100000) ptr addrspace(10) @ijl_gc_big_alloc(ptr %ptls, i64 100008, i64 1234)
+; SMALL-NEXT: %big = call noalias {{(noundef )?}}nonnull align 8 dereferenceable(100000) ptr addrspace(10) @ijl_gc_big_alloc(ptr %ptls, i64 100008, i64 1234)
 ; CHECK-SAME: #[[POOL]]{{$}}
 ; CHECK-NEXT: [[N:%[0-9]+]] = zext i32 %n to i64
-; CHECK-NEXT: %dynamic = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_alloc_typed(ptr %ptls, i64 [[N]], i64 1234) #[[POOL]]{{$}}
+; CHECK-NEXT: %dynamic = call noalias {{(noundef )?}}nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_alloc_typed(ptr %ptls, i64 [[N]], i64 1234) #[[POOL]]{{$}}
 ; CHECK-NEXT: [[W:%[0-9]+]] = trunc i128 %w to i64
-; CHECK-NEXT: %wide = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_alloc_typed(ptr %ptls, i64 [[W]], i64 1234) #[[POOL]]{{$}}
+; CHECK-NEXT: %wide = call noalias {{(noundef )?}}nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_alloc_typed(ptr %ptls, i64 [[W]], i64 1234) #[[POOL]]{{$}}
 ; the alignment of the intrinsic's call is kept, its metadata dropped
-; CHECK-NEXT: %aligned = call noalias nonnull align 64 dereferenceable(16) ptr addrspace(10) @[[POOLFN]](ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL]]{{$}}
+; CHECK-NEXT: %aligned = call noalias {{(noundef )?}}nonnull align 64 dereferenceable(16) ptr addrspace(10) @[[POOLFN]](ptr %ptls, i32 {{[0-9]+}}, i32 {{[0-9]+}}, i64 1234) #[[POOL]]{{$}}
 ; The allocators have no `allocsize` (as from Julia 1.14.0-beta2 on, and for the typed
 ; one from 1.15 on): the size of the pool and big-object allocators includes the header
 ; before the pointer they return, and the typed allocator returns a pointer that the
@@ -349,10 +349,10 @@ declare void @julia.queue_gc_root(ptr addrspace(10))
 ; NORESET-NEXT: call void @ijl_gc_queue_root(ptr addrspace(10) %p){{$}}
 ; CHECK-NOT: @julia.object_write_barrier(
 ; RESET: call void @ijl_gc_queue_root_reset_safe(ptr addrspace(10) %c), !julia.reset_region
-; RESET: %a = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_small_alloc_reset_safe(
+; RESET: %a = call noalias noundef nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_small_alloc_reset_safe(
 ; RESET-SAME: ) #[[RESET_POOL:[0-9]+]]
-; RESET: %b = call noalias nonnull align 8 dereferenceable(100000) ptr addrspace(10) @ijl_gc_big_alloc_reset_safe(ptr %ptls, i64 100008, i64 1234) #[[RESET_POOL]]
-; RESET: %d = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_alloc_typed_reset_safe(ptr %ptls, i64 %n, i64 1234) #[[RESET_POOL]]{{$}}
+; RESET: %b = call noalias noundef nonnull align 8 dereferenceable(100000) ptr addrspace(10) @ijl_gc_big_alloc_reset_safe(ptr %ptls, i64 100008, i64 1234) #[[RESET_POOL]]
+; RESET: %d = call noalias noundef nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_alloc_typed_reset_safe(ptr %ptls, i64 %n, i64 1234) #[[RESET_POOL]]{{$}}
 ; NORESET: call void @ijl_gc_queue_root(ptr addrspace(10) %c), !julia.reset_region
 ; NORESET: %a = call noalias nonnull align 8 dereferenceable(8) ptr addrspace(10) @ijl_gc_small_alloc(
 ; NORESET: %b = call noalias nonnull align 8 dereferenceable(100000) ptr addrspace(10) @ijl_gc_big_alloc(ptr %ptls, i64 100008, i64 1234)

@@ -118,6 +118,7 @@ end
     @test map(d -> d.gc_alloc_entry_points, (d10, d11, d12, d13, dm)) ==
           (:pool, :pool_instrumented, :small, :small, :small)
     @test !d14.gc_alloc_reset_safe && dm.gc_alloc_reset_safe
+    @test !Dialect(v"1.14").runtime_noundef_results && dm.runtime_noundef_results
 end
 
 @testset "policies" begin

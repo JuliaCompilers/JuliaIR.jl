@@ -51,8 +51,8 @@ decision = "https://github.com/JuliaCompilers/JuliaIR.jl/issues/48"
 
 [[LateGCCleanup]]
 side = "cpp"
-lines = '^declare noalias nonnull ptr addrspace\(10\) @ijl_gc_small_alloc\(ptr, i32, i32, i64\) #\{ nounwind willreturn allockind\("alloc"\) (allocsize\(2\) )?memory\(argmem: read, inaccessiblemem: readwrite\) \}$'
-reason = "no declaration of ijl_gc_small_alloc (the C++ of 1.12 and later declares it in every module; without allocsize from 1.14.0-beta2 on)"
+lines = '^declare noalias (noundef )?nonnull ptr addrspace\(10\) @ijl_gc_small_alloc\(ptr, i32, i32, i64\) #\{ nounwind willreturn allockind\("alloc"\) memory\(argmem: read, inaccessiblemem: readwrite\) \}$'
+reason = "no declaration of ijl_gc_small_alloc (the C++ of 1.12 and later declares it in every module, and `noundef` from 1.15 on)"
 decision = "docs/src/late_lower_gc_frame.md: Input contract"
 
 [[LateGCCleanup]]

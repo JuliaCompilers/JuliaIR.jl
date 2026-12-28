@@ -1195,7 +1195,8 @@ end
               ret void
             }""", "tls-offset=-8;tls-elf-support=yes;task-gcstack=152;task-ptls=168;tls-safepoint=16;tls-gc-state=25")
         @test occursin("call addrspace(1) ptr @$(dialect.ptls_adopt_thread)()", out)
-        @test occursin("declare ptr @$(dialect.ptls_adopt_thread)() addrspace(1)", out)
+        noundef = dialect.runtime_noundef_results ? "noundef " : ""
+        @test occursin("declare $(noundef)ptr @$(dialect.ptls_adopt_thread)() addrspace(1)", out)
         # the getter's replacements are in the default address space
         as1_ir = """
             target triple = "x86_64-unknown-linux-gnu"

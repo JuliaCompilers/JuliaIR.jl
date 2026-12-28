@@ -293,20 +293,25 @@ function add_gc_alloc_attributes!(g::GCCodegen, f::LLVM.Function)
         push!(f.function_attributes, EnumAttribute("willreturn"))
         push!(f.function_attributes, EnumAttribute("nounwind"))
     end
+    add_gc_alloc_return_attributes!(g, f)
+    return f
+end
+
+function add_gc_alloc_return_attributes!(g::GCCodegen, f::LLVM.Function)
     push!(f.return_attributes, EnumAttribute("noalias"))
     push!(f.return_attributes, EnumAttribute("nonnull"))
-    return f
+    g.dialect.runtime_noundef_results && push!(f.return_attributes, EnumAttribute("noundef"))
+    return
 end
 
 # the attributes of the runtime's allocation functions for cancellation reset regions
 # (`addResetSafeGCAllocAttributes`, Julia 1.15): without the memory effects, as they
 # also update the task's reset context
-function add_reset_safe_gc_alloc_attributes!(f::LLVM.Function)
+function add_reset_safe_gc_alloc_attributes!(g::GCCodegen, f::LLVM.Function)
     push!(f.function_attributes, EnumAttribute("allockind", 1))  # AllocFnKind::Alloc
     push!(f.function_attributes, EnumAttribute("willreturn"))
     push!(f.function_attributes, EnumAttribute("nounwind"))
-    push!(f.return_attributes, EnumAttribute("noalias"))
-    push!(f.return_attributes, EnumAttribute("nonnull"))
+    add_gc_alloc_return_attributes!(g, f)
     return f
 end
 
@@ -453,7 +458,7 @@ function get_or_declare(g::GCCodegen, which::Symbol; check::Bool=false)
         add_gc_alloc_attributes!(g, f)
     elseif which in (:gc_alloc_typed_reset_safe, :gc_big_alloc_reset_safe,
                      :gc_small_alloc_reset_safe)
-        add_reset_safe_gc_alloc_attributes!(f)
+        add_reset_safe_gc_alloc_attributes!(g, f)
     elseif which === :new_gc_frame
         push!(f.return_attributes, EnumAttribute("noalias"))
         push!(f.return_attributes, EnumAttribute("nonnull"))

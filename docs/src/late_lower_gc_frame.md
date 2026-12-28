@@ -38,6 +38,7 @@ versions are fields of `JuliaIR.Dialect`:
 | write barriers | lowered | same | same | lowered, also queuing image objects | elided when unnecessary, otherwise left to FinalLowerGC | same |
 | `gc-transition` bundles | dropped | dropped | lowered through the GC stack's task | lowered through the bundle's state | same | same |
 | `ijl_gc_small_alloc` declared | no | no | yes | yes | yes | yes |
+| allocation functions return `noundef` | no | no | no | no | no | yes |
 | `julia.gc_alloc_memory` lowered | no | no | no | no | yes | yes |
 
 From Julia 1.14 on, the `gc_barrier` policy of the dialect selects the write-barrier build

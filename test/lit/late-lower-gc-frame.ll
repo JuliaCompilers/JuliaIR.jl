@@ -249,7 +249,7 @@ top:
 ; ijl_gc_small_alloc is declared from Julia 1.12 on
 ; V110-NOT: @ijl_gc_small_alloc
 ; V111-NOT: @ijl_gc_small_alloc
-; V112: declare noalias nonnull ptr addrspace(10) @ijl_gc_small_alloc(ptr, i32, i32, i64)
+; V112: declare noalias {{(noundef )?}}nonnull ptr addrspace(10) @ijl_gc_small_alloc(ptr, i32, i32, i64)
 
 ;--- i686.ll
 target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128-ni:10:11:12:13"
@@ -261,7 +261,7 @@ declare ptr addrspace(10) @julia.gc_alloc_obj(ptr, i32, ptr addrspace(10))
 
 ; CHECK-LABEL: @alloc(
 ; CHECK: %ptls_field = getelementptr inbounds i8, ptr %task, i32 124
-; CHECK: %v = call noalias nonnull ptr addrspace(10) @julia.gc_alloc_bytes(ptr %ptls_load, i32 8, i32 ptrtoint (ptr addrspace(10) @tag to i32))
+; CHECK: %v = call noalias {{(noundef )?}}nonnull ptr addrspace(10) @julia.gc_alloc_bytes(ptr %ptls_load, i32 8, i32 ptrtoint (ptr addrspace(10) @tag to i32))
 ; the tag is stored in IR, or from Julia 1.14.0-beta2 on by the allocator
 ; IR-TAG-NEXT: %v.tag_addr = getelementptr inbounds ptr addrspace(10), ptr addrspace(10) %v, i32 -1
 ; IR-TAG-NEXT: store atomic ptr addrspace(10) @tag, ptr addrspace(10) %v.tag_addr unordered, align 4

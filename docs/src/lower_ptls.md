@@ -62,6 +62,7 @@ The differences between versions are fields of `JuliaIR.Dialect`:
 | the GC stack argument (`ptls_stack_argument`) | `swiftself` | `swiftself` | `swiftself` | `"gcstack"` | `"gcstack"` |
 | RISC-V's thread pointer (`ptls_riscv_tp`) | no | no | yes | yes | yes |
 | thread adoption (`ptls_adopt_thread`) | `ijl_adopt_thread` | `ijl_adopt_thread` | `ijl_autoinit_and_adopt_thread` | same | same |
+| the result of thread adoption is `noundef` (`runtime_noundef_results`) | no | no | no | no | from 1.15 on |
 | the image's TLS offset (`ptls_image_offset_slot`) | `jl_tls_offset` | same | same | same | `jl_image_tls_offset` |
 | the JIT getter (`ptls_jit_getter`) | address | address | address | address | `jl_get_pgcstack_resolved` (up to 1.14.0-beta2); the runtime's variables, like imaging mode (from 1.14.0-rc1 on, JuliaLang/julia#64648) |
 | the image's TLS offset when there is none (`ptls_image_offset_none`) | 0 | 0 | 0 | 0 | -1 |
