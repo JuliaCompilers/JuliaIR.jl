@@ -79,7 +79,8 @@ end
 function verify_load!(v::GCInvariantVerifier, inst::Instruction)
     if is_pointer_like(inst)
         as = pointer_addrspace(inst)
-        check(v, as != AS_CALLEE_ROOTED && as != AS_DERIVED,
+        check(v, as != AS_CALLEE_ROOTED &&
+                 (as != AS_DERIVED || is_derived_load_from_const_memory(inst)),
               "Illegal load of gc relevant value", inst)
     end
     ptr = inst.operands[1]

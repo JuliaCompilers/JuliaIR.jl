@@ -189,6 +189,18 @@ function tbaa_derives_from(tag::MDNode, names)
     return false
 end
 
+# Whether a load gets a derived pointer from constant memory: a constant global, or
+# `jtbaa_const`. Julia never stores derived pointers, so it is an LLVM constant, e.g. in
+# the lookup table that SimplifyCFG makes of a switch, and permanently rooted
+# (JuliaLang/julia#65389).
+function is_derived_load_from_const_memory(li::LLVM.LoadInst)
+    is_pointer(li) && pointer_addrspace(li) == AS_DERIVED || return false
+    tbaa = get(li.metadata, LLVM.MD_tbaa, nothing)
+    tbaa !== nothing && tbaa_derives_from(tbaa, ("jtbaa_const",)) && return true
+    base = strip_inbounds_offsets(li.operands[1])
+    return base isa LLVM.GlobalVariable && LLVM.isconstant(base)
+end
+
 # The access tag `tag` without its immutability flag, like LLVM's
 # `MDBuilder::createMutableTBAAAccessTag`: the tag itself if it is mutable, otherwise a
 # new tag `!{base, access, i64 offset}`, or `!{base, access, i64 offset, i64 size}` for the

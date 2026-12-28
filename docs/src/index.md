@@ -147,7 +147,8 @@ apply fixes from newer Julia versions wherever the same rules hold.
   leaves and skips uses of constant data. It overloads `llvm.memset` on the length
   type and preserves `llvm.memset.inline`.
 - RemoveNI removes the first `ni:` component even at the start of the layout.
-- GCInvariantVerifier checks vectors of pointers on every version (#54113) and
+- GCInvariantVerifier checks vectors of pointers on every version (#54113), allows
+  loads of derived pointers from constant memory (JuliaLang/julia#65389) and
   reports violations together in a [`JuliaIR.GCInvariantError`](@ref).
   `jlopt` prints the error and aborts like `opt`.
 

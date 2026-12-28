@@ -447,6 +447,8 @@ function number_base!(p::LateLowerGCFrame, S::State, @nospecialize(cur::Value))
         number = -1  # rooted in the parent
     elseif !is_special_ptr(cur.value_type)
         number = -1  # externally rooted somehow, hopefully
+    elseif cur isa LLVM.LoadInst && is_derived_load_from_const_memory(cur)
+        number = -2  # permanently rooted
     elseif cur isa LLVM.SelectInst && !is_tracked_value(cur)
         lift_select!(p, S, cur)
         return S.all_ptr_numbering[cur]
@@ -1222,7 +1224,7 @@ function scan_instruction!(p::LateLowerGCFrame, S::State, BBS::BBState,
             push!(refined_ptr, task_local[] ? -1 : -2)
             refined_globally = true
         end
-        if !has_loaded_ty(ty)
+        if !has_loaded_ty(ty) && !is_derived_load_from_const_memory(inst)
             if maybe_note_def!(p, S, BBS, inst, refined_ptr) && !refined_globally
                 BBS.first_safepoint_after_first_def = BBS.first_safepoint
             end
