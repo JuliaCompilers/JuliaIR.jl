@@ -682,6 +682,16 @@ end
             "lower_gc_transition!" =>
                 ((p, call, bundle) -> JuliaIR.lower_gc_transition!(p, call, bundle),
                  (JuliaIR.LateLowerGCFrame, LLVM.CallInst, LLVM.OperandBundle)),
+            "mutable_tbaa_tag" =>
+                (tags -> JuliaIR.mutable_tbaa_tag(tags[1]), (Vector{LLVM.MDNode},)),
+            "lower_simdloop!" =>
+                ((loop, ar, opts) -> JuliaIR.lower_simdloop!(loop, ar, opts),
+                 (LLVM.Loop, JuliaIR.LoopAnalysisResults,
+                  typeof(JuliaIR.parse_options(JuliaIR.LOWER_SIMDLOOP, "")))),
+            "JuliaPipeline (level)" =>
+                (levels -> JuliaIR.JuliaPipeline(; level=levels[1]), (Vector{Integer},)),
+            "JuliaPipeline (str)" =>
+                (str -> JuliaIR.JuliaPipeline(str), (String,)),
         ]
         function isvalid_code((f, types))
             mi = only(Base.specializations(only(methods(f, types))))
@@ -702,7 +712,11 @@ end
         for (what, def) in [
                 "convert" => :(Base.convert(::Type{String}, ::Foo) = ""),
                 "show" => :(Base.show(io::IO, ::Type{Foo}) = print(io, "Foo")),
-                ">=" => :(Base.:(>=)(::Foo, ::Integer) = false)]
+                ">=" => :(Base.:(>=)(::Foo, ::Integer) = false),
+                "promote_rule (Nothing)" =>
+                    :(Base.promote_rule(::Type{Nothing}, ::Type{Foo}) = Union{Nothing,Foo}),
+                "promote_rule (Integer)" =>
+                    :(Base.promote_rule(::Type{<:Integer}, ::Type{Foo}) = Foo)]
             eval(def)
             for (name, f) in functions
                 (name in invalidated || isvalid_code(f)) && continue

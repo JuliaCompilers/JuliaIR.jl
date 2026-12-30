@@ -214,8 +214,8 @@ function mutable_tbaa_tag(tag::MDNode)
     as_int(op) = convert(Int, Value(op))
     as_int(ops[flag]) == 0 && return tag
     i64(op) = i64_metadata(as_int(op))
-    return new_format ? MDNode([base, access, i64(ops[3]), i64(ops[4])]) :
-                        MDNode([base, access, i64(ops[3])])
+    return new_format ? MDNode(Metadata[base, access, i64(ops[3]), i64(ops[4])]) :
+                        MDNode(Metadata[base, access, i64(ops[3])])
 end
 
 
