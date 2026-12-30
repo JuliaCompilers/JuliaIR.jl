@@ -665,9 +665,10 @@ end
 @testset "invalidation" begin
     # Packages add methods to functions like `convert`, `show(::IO, ::Type)` and `>=` for
     # their own types. Loading them first shouldn't invalidate the constructors of passes,
-    # and with them the precompiled code of compilers that build pipelines of passes.
+    # and with them the precompiled code of compilers that build pipelines of passes, nor
+    # the passes themselves.
     script = raw"""
-        using JuliaIR
+        using JuliaIR, LLVM
 
         functions = [
             "option" => ((types, x) -> JuliaIR.option(types[1], x), (Vector{Any}, Vector{Int})),
@@ -676,6 +677,11 @@ end
             "GCInvariantVerifierPass" =>
                 (strong -> JuliaIR.GCInvariantVerifierPass(; strong), (Bool,)),
             "LowerPTLSPass" => (imaging -> JuliaIR.LowerPTLSPass(; imaging), (Bool,)),
+            "runtime_layout" => (opts -> JuliaIR.runtime_layout(opts),
+                                 (typeof(JuliaIR.parse_options(JuliaIR.LOWER_PTLS, "")),)),
+            "lower_gc_transition!" =>
+                ((p, call, bundle) -> JuliaIR.lower_gc_transition!(p, call, bundle),
+                 (JuliaIR.LateLowerGCFrame, LLVM.CallInst, LLVM.OperandBundle)),
         ]
         function isvalid_code((f, types))
             mi = only(Base.specializations(only(methods(f, types))))
