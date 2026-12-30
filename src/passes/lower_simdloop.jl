@@ -163,7 +163,8 @@ function lower_simdloop!(loop::Loop, ar::LoopAnalysisResults, opts::PassOptions)
     # it refer to itself, which changes any other user of an identical node (e.g. `!{null}`,
     # the type array of a subroutine type without arguments, when every other operand was
     # removed)
-    id = MDNode([nothing; ops]; distinct=true)
+    pushfirst!(ops, LLVM.MDNull())
+    id = MDNode(ops; distinct=true)
     id.operands[1] = id
     loop_id!(loop, id)
     remark_loop_flags!(ar, loop, simd, ivdep)

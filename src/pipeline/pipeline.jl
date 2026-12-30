@@ -79,6 +79,8 @@ struct JuliaPipeline
     options::typeof(PIPELINE_OPTIONS)
 end
 
+clamp_level(level::Integer) = Int(clamp(level, 0, 3))
+
 function JuliaPipeline(; level::Integer=2, ports::Union{Nothing,Bool}=nothing, options...)
     minor = dialect_minor(VERSION)
     known = pipeline_option_names(minor)
@@ -97,7 +99,8 @@ function JuliaPipeline(; level::Integer=2, ports::Union{Nothing,Bool}=nothing, o
     end
     opts.lower_intrinsics && !opts.remove_ni &&
         throw(ArgumentError("option remove_ni can't be turned off while lowering intrinsics"))
-    return JuliaPipeline(minor, VERSION, clamp(level, 0, 3), use_ports(ports), opts)
+    clamped = level isa Int ? clamp(level, 0, 3) : Base.inferencebarrier(clamp_level)(level)::Int
+    return JuliaPipeline(minor, VERSION, clamped, use_ports(ports), opts)
 end
 
 """
