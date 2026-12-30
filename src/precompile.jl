@@ -118,8 +118,9 @@ const WORKLOAD_PIPELINES = [
 ]
 
 # LowerPTLS for system images and for code that reads thread-local storage through the
-# thread pointer, for x86-64 Linux whatever the host: on some hosts (PowerPC, and RISC-V
-# before Julia 1.12) the pass can't read the thread pointer and throws
+# thread pointer. These may fail: on some hosts (PowerPC, and RISC-V before Julia 1.12)
+# the pass can't read the thread pointer and throws. (Julia's LLVM may only have the
+# host's CPU target, so they can't use the triple of another one.)
 const WORKLOAD_TLS_PIPELINES = [
     "jl-lower-ptls<imaging;tls-elf-support=yes>",
     "jl-lower-ptls<tls-offset=-8;tls-elf-support=yes>",
@@ -240,7 +241,7 @@ const LATE_GC_CLEANUP_IR = """
                 run(["-passes=$passes", "-S"], ir)
             end
             for passes in WORKLOAD_TLS_PIPELINES
-                run(["-mtriple=x86_64-unknown-linux-gnu", "-passes=$passes", "-S"], ir)
+                run_failing(["-passes=$passes", "-S"], ir)
             end
             # the legacy pass manager's syntax, as Julia 1.10's tests use it
             run(["-enable-new-pm=0", "-AllocOpt", "-LateLowerGCFrame", "-S"], ir)
