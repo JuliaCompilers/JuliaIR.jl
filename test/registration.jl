@@ -802,7 +802,8 @@ end
         success = true
         for (what, def) in [
                 ">=" => :(Base.:(>=)(::Foo, ::Integer) = false),
-                ">" => :(Base.:(>)(::Foo, ::Int) = false)]
+                ">" => :(Base.:(>)(::Foo, ::Int) = false),
+                "!=" => :(Base.:(!=)(::Foo, ::Int) = true)]
             # (on Julia 1.12, `any(f, ::Vector)` depends on `>=`, e.g. in `has_loaded_ty`)
             what == ">=" && VERSION.minor == 12 && continue
             eval(def)
