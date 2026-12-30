@@ -33,21 +33,28 @@ const RUNTIME_FACTS = (
     cfuncdata_size = (probe=:cfunction, what="the size of the call-site data of a `@cfunction` (`cfuncdata_t`)"),
 )
 
+# the type of a fact
+function fact_type(name::Symbol)
+    name === :setjmp && return String
+    name === :tls_elf_support && return Bool
+    name === :cfunction_cache && return Symbol
+    (name === :pgcstack_getter || name === :pgcstack_key) && return UInt
+    return Int
+end
+
 # the declaration of the option that gives a fact explicitly (`nothing` when it isn't)
 function fact_option(name::Symbol)
-    name === :setjmp && return option(Union{Nothing,String}, nothing; valid=!isempty,
-                                      requirement="a non-empty string")
-    name === :tls_elf_support && return option(Union{Nothing,Bool}, nothing)
+    T = Union{Nothing,fact_type(name)}
+    name === :setjmp &&
+        return option(T, nothing; valid=!isempty, requirement="a non-empty string")
     name === :cfunction_cache &&
-        return option(Union{Nothing,Symbol}, nothing; valid=in((:arguments, :cfuncdata)),
+        return option(T, nothing; valid=in((:arguments, :cfuncdata)),
                       requirement="arguments or cfuncdata")
-    name === :tls_offset && return option(Union{Nothing,Int}, nothing)
-    name in (:pgcstack_getter, :pgcstack_key) && return option(Union{Nothing,UInt}, nothing)
+    name in (:tls_elf_support, :tls_offset, :pgcstack_getter, :pgcstack_key) &&
+        return option(T, nothing)
     name in (:handler_align, :reset_ctx_align) &&
-        return option(Union{Nothing,Int}, nothing; valid=ispow2,
-                      requirement="a positive power of two")
-    return option(Union{Nothing,Int}, nothing; valid=(>=(0)),
-                  requirement="a non-negative integer")
+        return option(T, nothing; valid=ispow2, requirement="a positive power of two")
+    return option(T, nothing; valid=(>=(0)), requirement="a non-negative integer")
 end
 
 """
@@ -92,7 +99,7 @@ Base.propertynames(::RuntimeFacts) = keys(RUNTIME_FACTS)
 
 function Base.getproperty(rt::RuntimeFacts, name::Symbol)
     haskey(RUNTIME_FACTS, name) || return getfield(rt, name)
-    return runtime_fact(rt, name)
+    return runtime_fact(rt, name)::fact_type(name)
 end
 
 running_julia() = "Julia $(VERSION.major).$(VERSION.minor)"
@@ -219,7 +226,7 @@ run_probe(::Val{:task_offsets}) =
 # the task's `eh`: the field after `gcstack` that a `try` changes (to its handler) and
 # that is restored when it is left
 function run_probe(::Val{:task})
-    gcstack = native_probe(:task_offsets).task_gcstack
+    gcstack = run_probe(Val(:task_offsets)).task_gcstack
     task = current_task()
     W = sizeof(Ptr{Cvoid})
     n = 8
@@ -320,7 +327,7 @@ end
 function run_probe(::Val{:world_age})
     task = current_task()
     W = sizeof(Ptr{Cvoid})
-    gcstack = native_probe(:task_offsets).task_gcstack
+    gcstack = run_probe(Val(:task_offsets)).task_gcstack
     offsets = GC.@preserve task begin
         base = Ptr{UInt}(pointer_from_objref(task))
         [off for off in 0:W:(gcstack + 8W)
@@ -430,7 +437,7 @@ function run_probe(::Val{:safepoint})
     with_probe_ir(probe_safepoint, Tuple{}, "`GC.safepoint()`") do mod
         dl = mod.datalayout
         # (code coverage adds other volatile accesses)
-        offsets = native_probe(:task_offsets)
+        offsets = run_probe(Val(:task_offsets))
         polls = Set{Int}()
         for inst in instructions(mod)
             (inst isa LLVM.LoadInst && inst.volatile) || continue
@@ -475,7 +482,7 @@ function run_probe(::Val{:cancel})
     isdefined(@__MODULE__, :probe_cancel) ||
         return (; task_reset_ctx=nothing, reset_ctx_size=nothing, reset_ctx_align=nothing,
                 reset_ctx_gcstack=nothing, reset_ctx_eh=nothing, reset_ctx_mctx=nothing)
-    gcstack = native_probe(:task_offsets).task_gcstack
+    gcstack = run_probe(Val(:task_offsets)).task_gcstack
     with_probe_ir(probe_cancel, Tuple{}, "`Base.@cancel_check`") do mod
         dl = mod.datalayout
         calls = [inst for inst in instructions(mod)

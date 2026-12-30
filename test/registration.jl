@@ -766,4 +766,63 @@ end
     @test success(pipeline(cmd; stdout, stderr))
 end
 
+@testset "invalidation of the pipeline" begin
+    # The same for running the ports: optimizing a module again shouldn't recompile anything.
+    script = raw"""
+        using JuliaIR, LLVM, LLVM.IR, InteractiveUtils
+
+        mutable struct Object
+            x::Int
+            ref::Any
+        end
+        # an object that is moved to the stack, and ones that need GC roots
+        function kernel(x::Int, v::Vector{Any})
+            moved = Ref(x)
+            y = GC.@preserve moved unsafe_load(Base.unsafe_convert(Ptr{Int}, moved))
+            object = Object(y, nothing)
+            push!(v, object)
+            object.ref = Some(x)
+            return y
+        end
+        const ir = sprint() do io
+            code_llvm(io, kernel, Tuple{Int,Vector{Any}}; raw=true, optimize=false,
+                      dump_module=true, debuginfo=:none)
+        end
+        optimize() = @dispose ctx=Context(; opaque_pointers=true) begin
+            @dispose mod=parse(LLVM.Module, ir) begin
+                JuliaIR.optimize!(mod; ports=true)
+            end
+        end
+        function recompile_time()
+            Base.cumulative_compile_timing(true)
+            start = last(Base.cumulative_compile_time_ns())
+            Base.invokelatest(optimize)
+            stop = last(Base.cumulative_compile_time_ns())
+            Base.cumulative_compile_timing(false)
+            return stop - start
+        end
+        recompile_time()
+        recompile_time() == 0 || error("optimizing a module always recompiles code")
+
+        struct Foo <: Real end
+        success = true
+        for (what, def) in [
+                ">=" => :(Base.:(>=)(::Foo, ::Integer) = false),
+                ">" => :(Base.:(>)(::Foo, ::Int) = false),
+                "!=" => :(Base.:(!=)(::Foo, ::Int) = true)]
+            # (on Julia 1.12, `any(f, ::Vector)` depends on `>=`, e.g. in `has_loaded_ty`)
+            what == ">=" && VERSION.minor == 12 && continue
+            eval(def)
+            time = recompile_time()
+            time == 0 && continue
+            println(stderr, "optimizing a module takes $(time / 1e6) ms to recompile after defining $what")
+            global success = false
+        end
+        exit(success ? 0 : 1)
+        """
+    cmd = `$(Base.julia_cmd()) --code-coverage=none --startup-file=no
+           --project=$(Base.active_project()) -e $script`
+    @test success(pipeline(cmd; stdout, stderr))
+end
+
 end

@@ -91,8 +91,9 @@ function CPUFeaturesRun(dialect::Dialect, mod::LLVM.Module, extra::NamedTuple)
             triple = LLVM.Triple(native_probe(:jit_target).triple)
         end
     end
+    subtargets = Dict{Tuple{String,String},Union{Nothing,LLVM.SubtargetInfo}}()
     return CPUFeaturesRun(dialect, triple, cpu, features, target_machine, missing,
-                          Dict(), nothing)
+                          subtargets, nothing)
 end
 
 function finish!(run::CPUFeaturesRun)
