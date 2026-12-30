@@ -1829,7 +1829,7 @@ function lower_gc_transition!(p::LateLowerGCFrame, call::Instruction, bundle::Op
         ptls = first(LLVM.inputs(bundle))
     end
     # the C++ claims pointer alignment for this byte, which only holds on 1.14's layout
-    align = gcd(pointer_align(p.gc), p.gc.layout.tls_gc_state)
+    align = gcd(pointer_align(p.gc), p.gc.layout.tls_gc_state::Int)
     T_int8 = LLVM.Int8Type()
     gc_state = gc_state_address!(p.gc, ptls)
     last_gc_state = load!(builder, T_int8, gc_state; align,

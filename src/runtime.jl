@@ -158,9 +158,9 @@ function runtime_layout(dialect::Dialect; facts...)
 end
 
 function runtime_layout(opts::PassOptions)
-    # (with the types of the options, as declared, rather than of their values)
+    # (already converted and checked, when parsing the options)
     facts = opts.extra[filter(k -> haskey(RUNTIME_FACTS, k), keys(opts.extra))]
-    return runtime_layout(opts.dialect; facts...)
+    return RuntimeFacts(opts.dialect, facts)
 end
 
 """
